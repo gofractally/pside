@@ -1,0 +1,191 @@
+{
+  "format": 1,
+  "documentation": "README.md",
+  "repository": {
+    "url": "https://github.com/gofractally/psibase",
+    "commit": "181a9dd2a27134ae3db7051884c4919efb2036ec",
+    "path": "packages/user/PsiDE"
+  },
+  "releases": [
+    {
+      "version": "bafybeifpnpoqblsvealy2izsvkwumnfjouzjte4gs7znnpemff3csi55ti",
+      "label": "Previous release"
+    },
+    {
+      "version": "bafybeigpejw6q7x5geirunqcwereo4uv5bzx7g5pbvgyknpn77554ozgci",
+      "label": "2026-12-26T04:58:08.000Z"
+    },
+    {
+      "version": "bafybeigje7ebx2p6d6yxencgyhos6e363gguqlhfc754sgmkq4tt2v6tzu",
+      "label": "2026-12-25T21:32:42.000Z"
+    },
+    {
+      "version": "bafybeigs3efxslckgaxwacndkzpzhws5oixbnvbk62xpiyctoc73j4dyie",
+      "label": "2026-12-25T21:31:27.000Z"
+    },
+    {
+      "version": "bafybeihums4fbhkcgeee6bg3cbma56newxxvydtf7hrzi5g4wquzk3ia6u",
+      "label": "2026-12-25T21:28:14.000Z"
+    },
+    {
+      "version": "bafybeihrgq4kedzy4mw2ynsmtz4gxorfsgx5phjvzudkt5m5fn63vkq7su",
+      "label": "2026-12-25T21:13:49.000Z"
+    },
+    {
+      "version": "bafybeihws5awpigvj5uyyegayqkurtkjkspztlgocg4py2ih44rrisxcjy",
+      "label": "2026-12-25T21:12:26.000Z"
+    },
+    {
+      "version": "bafybeibozw4zotw5coweexswbc74cep6ynxczjcvjgxwzxnji3z6kxrkcq",
+      "label": "2026-12-25T20:49:18.000Z"
+    },
+    {
+      "version": "bafybeiaxqxmxqv6yjwlkkqsp7y43o5jfysrdy2haooonfkqb3fphywrism",
+      "label": "2026-12-25T20:42:09.000Z"
+    },
+    {
+      "version": "bafybeigidwg6ckqxtpluthmwz4w5xfg3r46pcubbobvqk24eurrjss7etu",
+      "label": "2026-12-25T20:38:31.000Z"
+    },
+    {
+      "version": "bafybeif6ykbs6unlarerdbks7rki7fgywtw3dz3zni6aruv2cybqalod6u",
+      "label": "2026-12-25T20:31:38.000Z"
+    },
+    {
+      "version": "bafybeibumiqeqo3pf2xcy2neubuocti7se46eolg5wk7cdtjnommztcc7i",
+      "label": "2026-12-25T20:08:21.000Z"
+    },
+    {
+      "version": "bafybeia245xopw4lc56lqtrl6ouoptfwnjhnz5yyrgvxxkjokyc3eotcs4",
+      "label": "2026-12-25T20:02:13.000Z"
+    },
+    {
+      "version": "bafybeig4wqz5724j42c54dpvdcffoih3zwvf4o2lmyzkg5hcbg6ssi2dam",
+      "label": "2026-12-25T18:37:26.000Z"
+    },
+    {
+      "version": "bafybeie67bfqs7z4lwrz5ejb6mnwl5xa7vniwre5o2tvc5p6tx4bbveobe",
+      "label": "2026-12-25T18:31:03.000Z"
+    },
+    {
+      "version": "bafybeie7nrp7b5qkokey5v5y5feolgo7ysoe2ogtdxnvoiewda64lvdbwa",
+      "label": "2026-12-25T18:25:07.000Z"
+    },
+    {
+      "version": "bafybeihpn53api43r5zlqvekgjilfymvfv3sdwzy4kkbi3bxfb7jh5cnlm",
+      "label": "2026-12-25T18:22:28.000Z"
+    },
+    {
+      "version": "bafybeihderca24ovxovkrcqubmqacbcwfsikxxggwlsupk3eplj6yrs7ju",
+      "label": "2026-12-25T17:51:22.000Z"
+    },
+    {
+      "version": "bafybeihctrmwifvufrlvw2i2gpcpllwb7dgk3l5gklfzhpudiqycbu5ata",
+      "label": "2026-12-25T17:47:41.000Z"
+    },
+    {
+      "version": "bafybeigm66drongvryss6i6r6uyv6tjqcdjnz4xihahi6bbwcduywxlq3i",
+      "label": "2026-12-25T17:41:21.000Z"
+    },
+    {
+      "version": "bafybeid3y2do4c3kifg4p4bonhetjh67i7mfcvxt5cdwwtrrkezyisvfqe",
+      "label": "2026-12-25T16:06:31.000Z"
+    },
+    {
+      "version": "bafybeih77y7t43kamqrhnogg6fkclqd6fmg6i7ql7iturkzbtceyxz7ire",
+      "label": "2026-12-25T16:02:43.000Z"
+    },
+    {
+      "version": "bafybeiepmorfat7osmxoyn65kqbo45ecobvb3rhjpywojmbprj5ybsikva",
+      "label": "2026-12-25T15:35:57.000Z"
+    },
+    {
+      "version": "bafybeihzmcge3zl5tssyyayzc5dvgxtzwepxfazxqbd7fl5tw2aazdkpyu",
+      "label": "2026-12-25T15:15:48.000Z"
+    },
+    {
+      "version": "bafybeihzes5adpddaz46q763xc5agnpqw25z2eqsapjtle3wecqa5iwpfy",
+      "label": "2026-12-25T15:06:34.000Z"
+    },
+    {
+      "version": "bafybeiafzu76zcfswl6zojcp74rc7buxpzvqvdqco3wgzefck4ea56ghaa",
+      "label": "2026-12-25T14:48:06.000Z"
+    },
+    {
+      "version": "bafybeihd2phmi2nh5vrbd6wirxndhfxfhhxpukjcg7ib4z7kfy3ebm7joa",
+      "label": "2026-12-25T14:45:27.000Z"
+    },
+    {
+      "version": "bafybeiffgmhux5j3npooi2zuolccmkeecyfcr5xyrvns7l4b5vhuvcfmti",
+      "label": "2026-12-25T14:28:37.000Z"
+    },
+    {
+      "version": "bafybeigprwfbebe7speikryhco4ybkqq4o5hmetuo2g3ufypyz7tte5nki",
+      "label": "2026-12-25T09:57:10.000Z"
+    },
+    {
+      "version": "bafybeifswzg5h7xi5sqj27bnl7b7zmxegatkm24kkkieztsmxjbstosggy",
+      "label": "2026-12-25T09:53:58.000Z"
+    },
+    {
+      "version": "bafybeidqhld2g4a5wn7oa3omr4dqkkgoe7btekjcfo7hatalkkzx27x3zu",
+      "label": "2026-12-25T09:48:46.000Z"
+    },
+    {
+      "version": "bafybeibfbvqkrcuusjm2mddu4yesddwhgvy5lolhpo2mzk3g6dskeq6spq",
+      "label": "2026-12-25T09:33:06.000Z"
+    },
+    {
+      "version": "bafybeigpvxpgjhvu2jzcb6f522naqinkaamn7csfw7z4cfcxmns62dzwgm",
+      "label": "2026-12-25T09:06:40.000Z"
+    },
+    {
+      "version": "bafybeibtmr54utseafexmfezq3e32sjdot6crxgf74tpqx7j2m3nfgar74",
+      "label": "2026-12-25T08:58:14.000Z"
+    },
+    {
+      "version": "bafybeihl5did7hqgfko5tyjt6m5oavambjo36nbh2kd5otahzsuvvt5ccq",
+      "label": "2026-12-25T08:43:18.000Z"
+    },
+    {
+      "version": "bafybeiaqfnhnbusdwcdfoe6gukwgl5qk7crgiw55vnviyrqo54ph3r3fqa",
+      "label": "2026-12-25T08:41:37.000Z"
+    },
+    {
+      "version": "bafybeibcderw5bu3blrgujh77soikkhkarz5qtfdg6b4eydz4vjf24g6d4",
+      "label": "2026-12-25T08:28:47.000Z"
+    },
+    {
+      "version": "bafybeib2zxrwermuoshq6bcz63m6z54sdytfx33mn4l3jhfdd7deeqhfmq",
+      "label": "2026-12-25T07:27:23.000Z"
+    },
+    {
+      "version": "bafybeibe3rdouidctiok6obi2tao36gn5qbld5w6rwn6dltxhp3xkl6skm",
+      "label": "2026-12-25T07:17:09.000Z"
+    },
+    {
+      "version": "bafybeigy5p7sdrpaipnnh5c323k7fueoy2hzqd3g7crs7yggu6wipcpsuq",
+      "label": "2026-12-25T07:13:31.000Z"
+    },
+    {
+      "version": "bafybeiaoqfix6zqy3nfeagsdw4ehimlqrhtah2aglht7h6d5agnmbwedze",
+      "label": "2026-12-25T07:09:34.000Z"
+    },
+    {
+      "version": "bafybeicvowokl4bf2x2lf7ekvsgjdyvznriuk2dtf7sxiwg23vyti6gajq",
+      "label": "2026-12-25T07:02:30.000Z"
+    },
+    {
+      "version": "bafybeifvn2kdacb25gewzwo5rscfnxsroihbxadjj55sll3g4b74oyqdwy",
+      "label": "2026-12-25T06:42:33.000Z"
+    },
+    {
+      "version": "bafybeifaejvx7y4yyamkcl44fozdovvgx2hmg5zlcrdyoexjy2o3tarxky",
+      "label": "2026-12-25T04:52:19.000Z"
+    },
+    {
+      "version": "bafybeicz6luphkuhpryc4vzvv5ryak3ussficzebojcfhxypov3gokoqxu",
+      "label": "2026-12-25T04:48:34.000Z"
+    }
+  ]
+}
