@@ -1,0 +1,8 @@
+{
+  "name": "PsiDE",
+  "entry": "ui/desk.mjs",
+  "selfHost": {
+    "format": 1,
+    "app": "pside"
+  }
+}
