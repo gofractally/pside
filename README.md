@@ -20,6 +20,12 @@ To try the workflow, open [gofractally/tokens](https://github.com/gofractally/to
 
 The [network SDK profile](ui/network) keeps its pinned driver revisions separate from the editor’s own build recipe. Its compiler and library blobs come from the existing SDK. To check both SDK input lists and the offline manifest, run `node tools/network-sdk.mjs PATH_TO_PSIDE_KIT`. Add `--update` after changing the profile to refresh the offline hashes. Updating the profile requires reviewing the corresponding SDK and project locks together.
 
+## Measure data efficiency
+
+Run a project in the local Home preview. Open **Data efficiency** to inspect the session and download JSON. The Test chain panel also reports the service operations in a scripted replay. Its bundled Tickets scenario uses a fixed reference build. Use the project preview to measure changes to your own compiled code.
+
+Compare the same user actions on the same starting state. Check the first load separately from a warm subscription. A refused transaction may still perform reads. Transaction bytes include action arguments. Proofs, schema responses, PQL bodies, UI and history events, plugin deliveries and live answers are shown separately. Adding these stages together double-counts data. Row writes count the value bytes sent to the database before compression. Equal offsets are a clue to large rewrites, and identical answers can accompany legitimate pending and confirmed updates. The optional gzip number compares compiled service modules only. Disk usage depends on the node's storage engine.
+
 ## Using PsiDE
 
 - [Start a project, test it and publish to the App Store](https://github.com/gofractally/psibase/blob/8874727ab8c0ba5925a73fbfea8ea48741cbd26e/packages/user/PsiDE/ide/README.md)

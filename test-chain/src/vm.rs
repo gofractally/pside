@@ -18,6 +18,7 @@ fn bad(e: impl ToString) -> Error {
 }
 
 pub struct Runtime {
+    pub meter: std::cell::RefCell<crate::meter::Meter>,
     engine: Engine,
     modules: kit::Modules,
     linker: Linker<Host>,
@@ -88,6 +89,7 @@ impl Runtime {
             engine,
             modules,
             linker,
+            meter: Default::default(),
         }))
     }
     #[cfg(feature = "live")]
@@ -180,16 +182,23 @@ impl Runtime {
             ) {
                 Ok(ret) => s.data_mut().execution.rets.push(ret.value),
                 Err(err) => {
-                    let h = s.into_data();
+                    let h = s.data();
                     if h.execution.rejected.is_none() {
                         return Err(format!("{err} at {}", h.execution.trace.join(" → ")));
                     }
-                    return Ok(h.execution);
+                    break;
                 }
             }
         }
         let h = s.into_data();
-        *chain = h.state;
+        let mut meter = self.meter.borrow_mut();
+        for (id, handles) in h.handles {
+            meter.rows.entry(Account::new(id).to_string()).or_default().add(&handles.1.into_inner());
+        }
+        if h.execution.rejected.is_none() {
+            meter.events(&h.execution.events);
+            *chain = h.state;
+        }
         Ok(h.execution)
     }
 }

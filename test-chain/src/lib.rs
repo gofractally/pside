@@ -3,6 +3,7 @@
 mod actions;
 mod db;
 mod kit;
+mod meter;
 #[cfg(feature = "live")]
 mod live;
 #[path = "../../../Tickets/client/tickets_pass.rs"]
@@ -166,11 +167,12 @@ fn check_size(state: &Chain) -> R<()> {
 
 // Verify each proof in the same isolated execution as the transaction.
 // This also keeps sender and proof checks identical on both test paths.
-fn transaction(tx: &Transaction, proofs: &[Vec<u8>]) -> R<([u8; 32], Vec<Action>)> {
+fn transaction(tx: &Transaction, proofs: &[Vec<u8>]) -> R<([u8; 32], Vec<Action>, usize)> {
     if tx.claims.len() != proofs.len() {
         return Err("Missing proof".into());
     }
-    let digest = sha256(&to_pssz(tx));
+    let bytes = to_pssz(tx);
+    let digest = sha256(&bytes);
     let mut actions = Vec::with_capacity(proofs.len() + 1);
     for (claim, proof) in tx.claims.iter().zip(proofs) {
         if claim.service != account!("verify-tkt") {
@@ -187,7 +189,7 @@ fn transaction(tx: &Transaction, proofs: &[Vec<u8>]) -> R<([u8; 32], Vec<Action>
         method: Default::default(),
         rawData: to_pssz(&body),
     });
-    Ok((digest, actions))
+    Ok((digest, actions, bytes.len()))
 }
 
 fn return_values(rets: &[Vec<u8>], action_count: usize) -> R<Vec<String>> {
@@ -246,12 +248,14 @@ pub fn run(script: &str) -> R<Value> {
     }
     let mut saves = script::Saves::new();
     let mut results = Vec::new();
+    let mut efficiency = Vec::new();
     let mut events = Vec::new();
     let mut full = manifest.get("fixture").is_none()
         && script.install.is_empty()
         && script.steps.len() == reference.steps.len();
     let mut failed = None;
     for (index, step) in script.steps.iter().enumerate() {
+        vm.meter.take();
         let Step::Transaction {
             run,
             name,
@@ -264,6 +268,7 @@ pub fn run(script: &str) -> R<Value> {
             full = false;
             let report = script::operation(step, &vm, &mut state, &mut saves, &mut events)?;
             failed = report["error"].as_str().map(str::to_owned);
+            efficiency.push(vm.meter.take());
             results.push(report);
             if failed.is_some() {
                 break;
@@ -340,7 +345,8 @@ pub fn run(script: &str) -> R<Value> {
                 return Err("The 72-byte pass did not produce the native evidence".into());
             }
         }
-        let (_, actions) = transaction(&tx, &proofs)?;
+        let (_, actions, packed_size) = transaction(&tx, &proofs)?;
+        vm.meter.borrow_mut().transaction(&tx, &proofs, packed_size);
         let before = state.rows.clone();
         let mut exec = vm
             .transact(&mut state, &actions)
@@ -390,7 +396,11 @@ pub fn run(script: &str) -> R<Value> {
         if exact && issue.is_none() {
             for q in &ex.queries {
                 let mut fork = state.clone();
-                let rpc = vm.transact(&mut fork, &[q.action.pack()?])?;
+                let action = q.action.pack()?;
+                let rpc = vm.transact(&mut fork, std::slice::from_ref(&action))?;
+                if let Some(data) = rpc.rets.first() {
+                    vm.meter.borrow_mut().rpc(&action, data);
+                }
                 exec.trace.extend(rpc.trace);
                 if rpc.rejected.is_some()
                     || rpc.rets.first() != Some(&hex(&q.expect).map_err(err)?)
@@ -423,6 +433,11 @@ pub fn run(script: &str) -> R<Value> {
         let mut report = json!({"name":title,"actor":actor,"trace":exec.trace,"events":events.len()-prev,"changes":changes.len(),"queries":queries,"ok":issue.is_none()});
         if run.is_none() && exec.rejected.is_none() {
             let values = return_values(&exec.rets, tx.actions.len())?;
+            for (a,v) in tx.actions.iter().zip(&values) {
+                if a.method == psibase::MethodNumber::from_name("serveSys") {
+                    vm.meter.borrow_mut().rpc(a, &hex(v).map_err(err)?);
+                }
+            }
             if returns.as_ref().is_some_and(|expected| expected != &values) {
                 issue = Some(format!("Unexpected return values {values:?}"));
                 report["ok"] = json!(false)
@@ -437,6 +452,7 @@ pub fn run(script: &str) -> R<Value> {
         if let Some(msg) = &issue {
             report["error"] = json!(msg)
         }
+        efficiency.push(vm.meter.take());
         results.push(report);
         if issue.is_some() {
             failed = issue;
@@ -450,7 +466,7 @@ pub fn run(script: &str) -> R<Value> {
             .map_err(err)?,
     ));
     let mut report = json!({"kit":kit,"chainId":reference.chain_id,"clock":state.clock,"block":reference.block,
-        "ok":failed.is_none(),"services":manifest["services"],"results":results,"events":events.len(),"digest":digest,"nativeParity":full && failed.is_none()});
+        "ok":failed.is_none(),"services":manifest["services"],"results":results,"efficiency":efficiency,"events":events.len(),"digest":digest,"nativeParity":full && failed.is_none()});
     if let Some(fixture) = manifest.get("fixture") {
         report["fixture"] = fixture.clone();
     }

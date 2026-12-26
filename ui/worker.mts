@@ -59,7 +59,7 @@ interface BuildOutput {
   preview?: Uint8Array;
   nativeView?: Uint8Array;
   previewError?: string;
-  checkedService?: Pick<Awaited<ReturnType<typeof import("./test-funding.mjs").testFunding>>, "checks" | "refused" | "balances">;
+  checkedService?: Pick<Awaited<ReturnType<typeof import("./test-funding.mjs").testFunding>>, "checks" | "refused" | "balances" | "efficiency">;
 }
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -202,7 +202,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       files.has("pside.json") &&
       JSON.parse(new TextDecoder().decode(files.get("pside.json"))).cargo;
     if (
-      (e.data.nativePreview || profile === "service-v1") &&
+      (e.data.nativePreview || profile === "service-v1" || (profile === "funding-v1" && files.has("tests/home.json"))) &&
       profile &&
       output.account !== "tickets"
     ) {
@@ -224,11 +224,11 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       e.data.runServiceChecks
     ) {
       const { testFunding } = await import("./test-funding.mjs");
-      const { checks, refused, balances } = await testFunding(
+      const { checks, refused, balances, efficiency } = await testFunding(
         output.files,
         (line?: string) => postMessage({ seq, line }),
       );
-      output.checkedService = { checks, refused, balances };
+      output.checkedService = { checks, refused, balances, efficiency };
     }
     if (
       !e.data.nativePreview &&
