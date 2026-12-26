@@ -38,6 +38,7 @@ import { signingOptions, attachGitApp } from "./git-app.mjs";
 import { attachGitHubOpen } from "./github-open.mjs";
 import { attachGitHub } from "./github-panel.mjs";
 import { createProject, localInput } from "./project.mjs";
+import { attachTests } from "./test-panel.mjs";
 import { attachChainPanel } from "./chain-panel.mjs";
 import { profile, record, recordText } from "./provenance.mjs";
 import { safePath, textFile, byteCount } from "./files.mjs";
@@ -1724,7 +1725,28 @@ function downloadBlob(blob: Blob, name: string) {
 $("save").onclick = () => download(files, projectName() + "-source");
 $("export").onclick = () =>
   built && download(built.files, built.account + "-" + built.hash.slice(0, 12));
+const openTests = attachTests({
+  stored,
+  downloadBlob,
+  current() {
+    if (!workspace) return null;
+    checkOwner(workspace);
+    return {name: projectName(), key: workspace, files: new Map(files), artifacts: built?.files};
+  },
+  source: (path: string) => openFile(path),
+  chain: (path: string) => showChain(path),
+  preview() {
+    if (built) $("ui-test").click();
+    else if (!pending) run(true, () => $("ui-test").click());
+  },
+});
 document.onkeydown = (e) => {
+  if (document.querySelector("#test-center[open]")) return;
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase()==="u" && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    void openTests();
+    return;
+  }
   if ($("developer").open || $("dev-import").open || $("review").open || $("ai-dialog").open || $("repository").open) return;
   if (e.metaKey || e.ctrlKey) {
     if (e.key === "Enter") {

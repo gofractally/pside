@@ -10,7 +10,10 @@
       "release/site/_csp",
       "release/terms-of-service.md",
       "src/main.tsx",
-      "src/style.css"
+      "src/style.css",
+      "tests/pside.json",
+      "tests/test.ts",
+      "tests/web.ts"
     ]
   },
   {
@@ -25,7 +28,10 @@
       "release/terms-of-service.md",
       "src/check.rs",
       "src/main.tsx",
-      "src/style.css"
+      "src/style.css",
+      "tests/pside.json",
+      "tests/test.ts",
+      "tests/web.ts"
     ]
   },
   {
@@ -129,7 +135,10 @@
       "src/style.css",
       "test/listing.test.mjs",
       "test/project.test.mjs",
-      "test/ui.json"
+      "test/ui.json",
+      "tests/pside.json",
+      "tests/test.ts",
+      "tests/web.ts"
     ]
   }
 ]

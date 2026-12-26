@@ -2,6 +2,16 @@
 
 Build and test Psibase apps in Home. This repository contains the [editor](ui), [client plugin](client-plugin), [terminal view](cli-view), [project templates](templates) and [test chain](test-chain). PsiDE can build its own release using the SDK identified by `pside.lock`. The compiler tools and dependency archives come from that SDK.
 
+## Run this checkout’s tests
+
+In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and enter **gofractally/pside**. On Mac, choose **Clone with Git**. From the editor, open **Tests**, select this checkout under **Workspace** and choose **Run all**. Choose **Discover** to run an individual suite or case. PsiDE reads [the test manifest](tests/pside.json) and the tests from this checkout. No example bundle or deployment is required.
+
+This runs 23 checks for editor behavior, including change boundaries, API annotations, merge and rebase behavior. It requires no model provider.
+
+### Tutorial suites
+
+[Headcount](ui/examples/headcount/tests), [Fresh Gate](ui/examples/gate/tests) and [One Seat](ui/examples/oneseat/tests) each include their own test manifest. In a PsiDE editor with nested project support, open **Tests** and select the tutorial under **Workspace**. Each tutorial also runs as a separate folder via **Open folder** from a local checkout. Fresh Gate compiles its Rust module locally.
+
 ## Using PsiDE
 
 - [Start a project, test it and publish to the App Store](https://github.com/gofractally/psibase/blob/8874727ab8c0ba5925a73fbfea8ea48741cbd26e/packages/user/PsiDE/ide/README.md)
