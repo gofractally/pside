@@ -29,3 +29,7 @@ A release includes the project source. Check it for private information before s
 ## Reproduce this release
 
 Open [gofractally/pside](https://github.com/gofractally/pside) in PsiDE with **Open from GitHub**. Compare the revision with the snapshot in the Developer tab. Choose **Open as new project**, then **Build**. To check the published files, choose **Verify** and select the App Store release for @pside.
+
+## Try an integrated example
+
+Open [App Store](https://github.com/gofractally/appstore) from GitHub to build its service, query service, client plugin and React catalog. Explore the live queries and try the local preview. Use **Editor settings → Build threads** to limit simultaneous compiler jobs on your device.

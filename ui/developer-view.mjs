@@ -25,7 +25,7 @@ export function forkIssue(release) {
     if (project.components && !Array.isArray(project.components))
       return "This project uses an unsupported component manifest.";
     if (project.selfHost && (project.selfHost.format !== 1 ||
-        !["git", "github", "pside"].includes(project.selfHost.app)))
+        !["git", "github", "pside", "appstore"].includes(project.selfHost.app)))
       return "This project requires a different version of PsiDE.";
   } catch {
     return "This source is available for inspection but has an unsupported project layout.";
@@ -81,6 +81,8 @@ export async function forkRelease(release, next) {
   const issue = forkIssue(release);
   if (issue) throw Error(issue);
   const { account, cid, source, manifest } = release;
+  if (release.project?.selfHost?.app === "appstore")
+    throw Error("Network publishing is tied to @appstore. Open the source in PsiDE to edit and test locally.");
   if (!appAccount(next) || next === account)
     throw Error("Choose a different account starting with a lowercase letter. Use up to 24 letters, numbers or hyphens.");
   const initial = manifest?.snapshot

@@ -25,3 +25,9 @@ git -C pside rev-parse 'HEAD^{tree}'
 ```
 
 The build includes the source files, release metadata and generated artifacts. The verification report covers the local bundle. Compare its bundle digest with the digest of the downloaded App Store version to check the deployment. A change to documentation also changes the bundle digest.
+
+## Compile in parallel
+
+Open **Editor settings → Build threads** to choose Auto or a limit from one to four. The choice stays on this device and applies to builds, AI checks and verification. Auto considers the CPU and memory information your browser shares. Use one thread on a device that runs low on memory. Verification always starts from source.
+
+Try [App Store](https://github.com/gofractally/appstore) to follow a live query from its Rust client plugin into the React catalog. The sandbox uses disposable sample data for installing, reviewing and removing apps.
