@@ -19,6 +19,8 @@ test("only selected code and reviewed recent turns enter context", () => {
   ]);
   assert.ok(p.includes("error 123") && p.includes("alpha beta"));
   assert.doesNotMatch(p, /ORACLE|LOCK|color: blue/);
+  for (const prompt of [p, makePrompt(original, selected, "test", [], true)])
+    assert.match(prompt.split("\n")[0], /Home iframe.*app icon.*signed-in Psibase account/);
   assert.throws(() => makePrompt(original, new Set(), "ask"));
   assert.throws(() =>
     makePrompt(original, selected, "password = 'hidden-secret'"),

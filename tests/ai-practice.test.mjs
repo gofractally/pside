@@ -11,7 +11,7 @@ const label = "src/main.tsx",
   theme = "ui/style.css";
 // Keep these excerpts in memory so the simulator needs no project access.
 const files = new Map([
-  [label, encode("<h1>One Seat</h1>\n<span>Offline demo</span>")],
+  [label, encode("<small>Print studio</small>\n<span>Offline demo</span>")],
   [
     style,
     encode(
@@ -34,22 +34,22 @@ function run(task, scope, project = files, history = []) {
   return propose(project, selection, answer);
 }
 
-test("practice stages an exact One Seat label and leaves other files intact", () => {
-  const { draft, edits } = run('Replace "One Seat" with "Workshop Pass"', [
+test("practice stages an exact One Seat workshop label and leaves other files intact", () => {
+  const { draft, edits } = run('Replace "Print studio" with "Open studio"', [
     label,
     style,
   ]);
   assert.equal(edits.length, 1);
-  assert.match(text(draft, label), /<h1>Workshop Pass<\/h1>/);
-  assert.match(text(files, label), /<h1>One Seat<\/h1>/);
+  assert.match(text(draft, label), /<small>Open studio<\/small>/);
+  assert.match(text(files, label), /<small>Print studio<\/small>/);
   assert.equal(draft.get("test/ui.json"), files.get("test/ui.json"));
   assert.equal(draft.get(style), files.get(style));
   assert.equal(
-    run("Rename “Workshop Pass” to “Open Studio”", [label], draft).edits.length,
+    run("Rename “Open studio” to “Community studio”", [label], draft).edits.length,
     1,
   );
 });
-test("practice can adjust One Seat and Tickets colors without global replacement", () => {
+test("practice can adjust Print studio and Tickets colors without global replacement", () => {
   const task = "Set the primary color to #1467de.";
   const one = text(run(task, [style]).draft, style);
   assert.match(one, /border: 1px solid #17352f/);
@@ -78,20 +78,20 @@ test("practice requires an explicit current task and refuses ambiguous or unsafe
   assert.match(result.message, /Offline practice/);
   assert.deepEqual(result.edits, []);
   for (const task of [
-    'Replace "One Seat" with "<script>"',
-    'Replace "Seat" with "Chair"',
+    'Replace "Print studio" with "<script>"',
+    'Replace "studio" with "room"',
     'Replace "Unknown" with "Hello"',
-    'Replace "One Seat" with "One Seat"',
+    'Replace "Print studio" with "Print studio"',
     "Set the primary color to #fff and deploy",
     "Do not add a keyboard focus ring",
   ])
     assert.deepEqual(run(task, [label, style]).edits, []);
   const twice = new Map(files).set(
     label,
-    encode("<h1>One Seat</h1><i>One Seat</i>"),
+    encode("<small>Print studio</small><i>Print studio</i>"),
   );
   assert.deepEqual(
-    run('Change "One Seat" to "Open Studio"', [label], twice).edits,
+    run('Change "Print studio" to "Community studio"', [label], twice).edits,
     [],
   );
   assert.deepEqual(JSON.parse(practiceReply("bad prompt")).edits, []);

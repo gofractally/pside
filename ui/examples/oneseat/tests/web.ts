@@ -32,7 +32,8 @@ test("Seat rules", "Rejects an unknown action", () => {
 });
 
 test("Workshop", "Starts available with both guests and an announced status", () => {
-  equal(find("h1").textContent, "One Seat");
+  equal(find("h1").innerText.replace(/\s+/g, " "), "Linocut workshop");
+  equal(find("small").textContent, "Print studio");
   equal(find("#owner").textContent, "Available");
   equal(find("#owner").getAttribute("aria-labelledby"), "seat-label");
   equal(find("#seat-label").textContent, "Seat 01");
