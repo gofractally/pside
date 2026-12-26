@@ -14,8 +14,7 @@ import { parseArgs } from "node:util";
 import { home, readTree, createTree, publish, serve } from "./host.mjs";
 import { safePath, byteCount, textFile, fingerprint } from "./files.mjs";
 import { createProject, localInput } from "./project.mjs";
-import {checkPinned as checkSDK,toolchain} from "./pinned.mjs";
-import { profile, record, recordText } from "./provenance.mjs";
+import { checkPinned as checkSDK, toolchain, lockPath, record, recordText } from "./pinned.mjs";
 
 async function writeSame(file, bytes) {
   try {
@@ -295,7 +294,7 @@ async function main() {
   if (verb === "lock") {
     await writeSame(
       join(dir, "pside.lock"),
-      await localInput("sdk/" + profile(files) + ".lock"),
+      await localInput(lockPath(files)),
     );
     return console.log(
       "Pinned the bundled SDK. Commit pside.lock with the project.",

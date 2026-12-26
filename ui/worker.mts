@@ -126,7 +126,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
           log,
         ));
       } else bundle = input.files;
-      const { verifyBundle, extractSource } = await toolchain();
+      const { verifyBundle, extractSource } = await toolchain(bundle);
       const report = {
         ...await verifyBundle(bundle, log),
         bundle: await fingerprint(bundle),
@@ -182,7 +182,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     if (sdk)
       postMessage({ seq, line: "SDK  " + sdk.slice(0, 12) + " · verified" });
     const { build } = await import("./engine.mjs");
-    const { buildWithArtifacts, withSource } = await toolchain();
+    const { buildWithArtifacts, withSource } = await toolchain(files);
     const output: BuildOutput = await buildWithArtifacts(
       files,
       (line?: string) => postMessage({ seq, line }),

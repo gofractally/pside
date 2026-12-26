@@ -1,5 +1,48 @@
 // BUILD is provided by offline-prepare.mjs. This worker's scope covers only a
 // private, disconnected route. Ordinary Home, account and app loads bypass it.
+// Network SDK offline assets (tools/network-sdk.mjs)
+BUILD.files.push(
+  ["network/cargo-driver.mjs","9c82d9f0599d2dbd22a409f76620937f33d140ea6ad74f99cb56e4c2d379ad67",25236,"rust"],
+  ["network/cargo-opt.mjs","978278b72b5173edce3d9859c504ad84978d0afe61d92115bd31b619fbcd41cb",34,"rust"],
+  ["network/cargo-schema.mjs","09c4739cd29596d51e3405593325d8b8ee84d5edc3eeeee39e838808eeaa805e",7007,"rust"],
+  ["network/cargo.mjs","ab26a76889c42c6bdf6e5b17656fd30b50dbe6894067e68ae9f5cb471c4acf3d",7180,"rust"],
+  ["network/compiler-cache.mjs","39ddfbcfa55c0440b9ad946d42ea668cabdf8502c40d3a31ed58ec9ebaa22c14",39,"rust"],
+  ["network/cpp-service.mjs","7403492c71fba5015a892c1055ff7b46fc9025eb7d2cb707ca17bf524949e604",36,"rust"],
+  ["network/cpp.mjs","8969b2278ae1aa0f7b4f54ca2bc9819f209bdad6592e96e1a717b78081a747d0",28,"rust"],
+  ["network/engine.mjs","4a9404f271f1a7eb82e858dbecb72717a0b2de42ea1f98c697f4539924237a73",31,"rust"],
+  ["network/files.mjs","ac76b873be19fd4be1a109dca82e422e4bdc3bbd3db0b0f87048727989351c39",1380,"rust"],
+  ["network/interface-bindings.mjs","adde39dfb869ba7a95f4d50c06dd9936bae1afdc3785058a2539d4d7f3ca038d",28110,"rust"],
+  ["network/interface-compat.mjs","b25717500b527009defbe8be1f467621cce0d22b54f34a0d1d7e9c531902de21",41,"rust"],
+  ["network/interface-project.mjs","df6012db12283240fa789a592dc9b115243102f963bba2e20328c34f52efc1d6",42,"rust"],
+  ["network/layout.mjs","6d44bed09e16684b606c864630532ee4f362ceb23579a91a9ac41405f0254997",31,"rust"],
+  ["network/macro-host.mjs","cb41534ebb970a52833487857c4e852013e8f8c878b885b3a04040ec6d6b2f7c",35,"rust"],
+  ["network/native-profile.mjs","3d980ec2adc5c26caa1510463e4d716d28258a8374097077174fd49c80578e0f",39,"rust"],
+  ["network/network-pinned.mjs","3bacd18b48f923107b6af675be5573b94879973810e140215cfed446c8d3926a",1576,"rust"],
+  ["network/network-project.mjs","0119705d944b52bde0df8fe250274c2ebbaebabb2353535afc7b6dfc7b3e3019",3849,"rust"],
+  ["network/pinned.mjs","f187403233be5837464c644bb394deb9a7a4b630bc85acf54ce55a82474fce20",507,"rust"],
+  ["network/project-libraries.mjs","7e3aae064c7c193d1128e2bc1953ece100a0a7c174d4305bb9613a80e472c0ea",42,"rust"],
+  ["network/project.mjs","5a818e66f9486bd1032ad0ca1915f3d42e8e071f3baccea86f28f9c74e8b51e3",793,"rust"],
+  ["network/provenance.mjs","fe10ecf715740c291dadd7b86bf8c6ae3f06a5d0a152e52221e0375480d6357f",2007,"rust"],
+  ["network/rust.mjs","2e1729158eef853df9f9f8001d1102c326f17da42b4a331d8845bbd5a7b1a443",29,"rust"],
+  ["network/schema-docs.mjs","2dae01aa3ef531f2c546f1984342f78a4f30483d4e5777896b9916534b05af1c",36,"rust"],
+  ["network/schema.mjs","f7f4de40893b15d77384f81c603e02301c3e252f283c16f3e6ef63822b736640",31,"rust"],
+  ["network/sdk/input.mjs","7ecb0dcf68e614764f3db3a0f41df035a8b0125114bf1a9b87a276772efedef6",37,"rust"],
+  ["network/sdk/network-inputs.json","5aff1006f024d9c64058cb483552b959e05760b7f919d7ce2ad8fe4c5a6a51ae",2598,"rust"],
+  ["network/sdk/network.lock","c3def008be647ee59f93d78bfa55f698ec5bd3376ac2cbc09cb786d0c05a0ac6",163,"rust"],
+  ["network/sdk/pql/pql-prepare.js","fdf0b1601b42dee4497bfee4205b0e1349e7fcab6718b6b7139ef44cf4ab4727",49,"rust"],
+  ["network/sdk/pql/pssz.js","79fbbc60d1cb5eb3b7800d129676d60da290b142579833a4d6cc7a1e85bf55d4",42,"rust"],
+  ["network/sdk/rust/fs.mjs","b70559dba78640b5969ab33108e6f7fef5472b806aee430af43a2e8c0815e3eb",42,"rust"],
+  ["network/sdk/rust/libs.mjs","1165d9cd44cb13335b1f99868120e832131a6fda2df76fc07c975ed809e7e64c",54,"rust"],
+  ["network/sdk/rust/wasi.mjs","097fdf24173418b7f832e64dfb0719bdf697d836b24031a3c2214bbd8029d802",44,"rust"],
+  ["network/sdk/units-inputs.json","19b5f4d2149895154c70b5058d537f1c6ef6432d1029c7acbdba268e4f2ac176",2502,"rust"],
+  ["network/sdk/units.lock","5913828e9b371122f3c0fd6515a5999574bbc9c9868bbf0132e70139c6e8afa7",161,"rust"],
+  ["network/unit-driver.mjs","8c75c99c40711bff22663c173bde95f8953ad352c0ad76755bf545d926eadfe3",26067,"rust"],
+  ["network/unit-project.mjs","72b13e274fd6ebcb3b38e79af3aa738a9de6f3b2b38d629747fa07f2eab83f7d",5093,"rust"],
+  ["network/unit-web.mjs","e885920d82ff4d5c27028413741ed8225fd71532e080a4eedec754e10c9ec3b0",2437,"rust"],
+  ["network/units.mjs","c1385bf1877c2731286be6485ccbe420e9c49a321e21cc0dc0bdd39b7922edb7",8833,"rust"],
+  ["network/verify.mjs","6760b06347a63ac4b49eb4ffadf3647b3139a403208569c95ffc74f11246844b",24032,"rust"]
+);
+// End network SDK assets
 const base = "/__pside_offline__/";
 const storage = "pside-static-v1";
 const key = hash => "/__pside_asset__/" + hash;

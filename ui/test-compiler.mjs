@@ -124,7 +124,51 @@ function prepare(files, { imports = {}, preamble = {}, mount = {} }) {
       files.set(path.endsWith(".mts") ? path + ".ts" : path, encode(next));
   }
 }
-async function compileArtifact(files, output, log) {
+// A test library is compiled in memory as a disposable Wasm reactor, never
+// as a release unit. The Rust compiler applies #[cfg(test)] itself. Only
+// ordinary zero-argument #[test] functions returning () are supported.
+function reactor(project, { library, output }) {
+  const app = JSON.parse(get(project, "pside.json"));
+  const unit = app.units?.find(
+    (u) => u.name === library && u.role === "library",
+  );
+  if (!unit) throw Error("No test library named " + library);
+  if (app.units.some((u) => u.output === output))
+    throw Error("Test worker must have its own output");
+  const base = unit.root + "/src/";
+  const tests = [];
+  for (const path of [...project.keys()].sort()) {
+    if (!path.startsWith(base) || !path.endsWith(".rs")) continue;
+    const file = path.slice(base.length);
+    const body = get(project, path);
+    if (/^\s*#\[(ignore|should_panic)\b/m.test(body))
+      throw Error("Unsupported Rust test attribute in " + path);
+    const next = body.replace(
+      /^(\s*)#\[test\]\s+fn\s+([a-zA-Z_]\w*)\s*\(\s*\)\s*\{/gm,
+      (_, indent, name) => {
+        tests.push([file, name]);
+        const symbol = "pside_test:" + file + ":" + name;
+        return (
+          indent +
+          "#[export_name=" +
+          JSON.stringify(symbol) +
+          '] pub extern "C" fn ' +
+          name +
+          "() {"
+        );
+      },
+    );
+    if (/^\s*#\[test\]/m.test(next))
+      throw Error("Unsupported Rust test signature in " + path);
+    if (body !== next) project.set(path, encode(next));
+  }
+  if (!tests.length) throw Error("No Rust tests found in " + library);
+  unit.role = "worker";
+  unit.output = output;
+  project.set("pside.json", encode(JSON.stringify(app)));
+  return encode(JSON.stringify(tests));
+}
+async function compileArtifact(files, output, log, testLibrary) {
   const project = new Map(files);
   const app = JSON.parse(get(project, "pside.json"));
   const worker = app.units?.find(
@@ -138,7 +182,7 @@ async function compileArtifact(files, output, log) {
   app.units = app.units.filter((u) => required.has(u.name));
   project.set("pside.json", encode(JSON.stringify(app)));
   const { compileTestWorker } = await import("./test-worker.mjs");
-  return compileTestWorker(project, log);
+  return compileTestWorker(project, log, testLibrary);
 }
 export async function compileTests(project, options = {}, log = () => {}) {
   const files = new Map(project);
@@ -155,12 +199,32 @@ export async function compileTests(project, options = {}, log = () => {}) {
   } = spec;
   safePath(entry);
   const outputs = new Map();
+  let scratch;
+  if (spec.worker) {
+    const { output } = spec.worker;
+    if (
+      typeof output !== "string" ||
+      !/^site\/[A-Za-z0-9_-]{1,80}\.wasm$/.test(output)
+    )
+      throw Error("Choose a test worker output such as site/tests.wasm.");
+    if (
+      !Array.isArray(artifacts) ||
+      artifacts.filter((n) => n === output).length !== 1 ||
+      artifacts.includes(output + ".json")
+    )
+      throw Error("List the test worker output once in artifacts.");
+    scratch = new Map(files);
+    outputs.set(output + ".json", reactor(scratch, spec.worker));
+  }
   if (!options.discover)
     for (const name of artifacts) {
       safePath(name);
+      // Never substitute a prebuilt worker for this checkout's Rust tests.
       const data =
-        options.artifacts?.get(name) ??
-        (await compileArtifact(files, name, log));
+        spec.worker?.output === name
+          ? await compileArtifact(scratch, name, log, spec.worker.library)
+          : (options.artifacts?.get(name) ??
+            (await compileArtifact(files, name, log)));
       if (!data) throw Error("Missing artifact " + name);
       outputs.set(name, data);
     }

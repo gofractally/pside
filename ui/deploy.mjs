@@ -84,6 +84,10 @@ async function inspect(root, account) {
     );
     return obj;
   }
+  if (files.has("source/pside.json")) {
+    const source = await metadata("source/pside.json");
+    check(source.format !== "network-v1", "Install network packages through a full node with the package administrator’s approval.");
+  }
   const app = await metadata("psibase.json");
   await metadata("profile.json");
   check(

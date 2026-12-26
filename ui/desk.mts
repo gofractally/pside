@@ -40,7 +40,7 @@ import { attachGitHub } from "./github-panel.mjs";
 import { createProject, localInput } from "./project.mjs";
 import { attachTests } from "./test-panel.mjs";
 import { attachChainPanel } from "./chain-panel.mjs";
-import { profile, record, recordText } from "./provenance.mjs";
+import { lockPath, profile, record, recordText } from "./pinned.mjs";
 import { safePath, textFile, byteCount } from "./files.mjs";
 declare const JSZip: new () => {
   file(name: string, data:Uint8Array, options:{date:Date;createFolders:boolean;unixPermissions:number}):void;
@@ -442,7 +442,7 @@ $("github-view").onclick = () => {
 };
 $("pin").onclick = async () => {
   try {
-    const data = await localInput("sdk/" + profile(files) + ".lock");
+    const data = await localInput(lockPath(files));
     if (!files.has("pside.lock")) files.set("pside.lock", data);
     invalidate();
     tree();
@@ -568,6 +568,15 @@ pane("code");
 function projectName() {
   return select.selectedOptions[0]?.textContent || "project";
 }
+// A hosted session can build and export network packages, but only a
+// full node can install services across independent system accounts.
+function isNetworkPackage() {
+  try {
+    return files.has("pside.json") && profile(files) === "network";
+  } catch {
+    return false; // An incomplete edit is diagnosed by the compiler.
+  }
+}
 function status(label: string, mode = "") {
   $("state").textContent = label;
   $("state").className = mode;
@@ -599,7 +608,7 @@ function invalidate() {
   }
   status("Changed");
   for (const key of ["export", "rerun"] as const) $(key).disabled = true;
-  $("deploy").disabled = !files.has("pside.json");
+  $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
   $("stats").textContent = "Build to preview the current source.";
   if ($("frame").querySelector("iframe") || !$("sandbox-tools").hidden)
     box("Preview paused", "Build your changes with ⌘ or Ctrl + Enter.");
@@ -1070,7 +1079,7 @@ function tree(reveal = false) {
   // The hosted offline panel can recommend a kit without reading project files.
   try {
     const kind = profile(files);
-    document.body.dataset.projectSdk = kind === "cargo"
+    document.body.dataset.projectSdk = kind === "cargo" || kind === "network"
       ? (info.service?.language === "cpp" ? "both" : "rust")
       : kind;
   } catch {
@@ -1222,7 +1231,7 @@ function cancel() {
   runner = undefined;
   pending = false;
   ++job;
-  $("deploy").disabled = !files.has("pside.json");
+  $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
   $("build").disabled = false;
 }
 let pendingPreviewCheck:(()=>void)|null, stopSelfPreview:(()=>void)|null;
@@ -1435,6 +1444,12 @@ function present(result: Build, test = false) {
     : "Open interactive testing";
   $("ui-test").disabled = false;
   $("stats").style.color = "";
+  if (isNetworkPackage()) {
+    $("ui-test").hidden = true;
+    $("stats").textContent = "Network package · use Tests for isolated checks.";
+    box("Network package built", "Export the release for an authorized package installer. The service and its companion accounts require a development chain.");
+    return;
+  }
   if (home) {
     if (test) return steps ? lab.test(steps) : lab.expand();
     lab.show(result);
@@ -1492,7 +1507,7 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
   const { service } = projectInfo(files);
   const variant = service ? " · " + language(service.source) + " service" : "";
   say("Build  " + projectName() + variant);
-  const native = files.has("core/Cargo.toml");
+  const native = files.has("core/Cargo.toml") || isNetworkPackage();
   box(
     native ? "Building " + projectName() + variant : "Building…",
     native
@@ -1537,7 +1552,7 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
       return say(data.line);
     }
     pending = false;
-    $("deploy").disabled = !files.has("pside.json");
+    $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
     $("build").disabled = false;
     if (at !== revision) {
       status("Changed");
@@ -1557,7 +1572,7 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
         " · " +
         r.hash.slice(0, 12),
     );
-    for (const key of ["deploy", "export", "rerun"] as const) $(key).disabled = false;
+    for (const key of ["export", "rerun"] as const) $(key).disabled = false;
     $("stats").textContent =
       "@" +
       r.account +

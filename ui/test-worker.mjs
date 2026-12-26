@@ -157,7 +157,7 @@ export function unitPlan(project, graph) {
   return plan;
 }
 
-export async function compileTestWorker(project, log) {
+export async function compileTestWorker(project, log, testLibrary) {
   const graph = json(await bytes("cargo/manifest.json"));
   const plan = unitPlan(project, graph);
   const driver = await lockedDriver({
@@ -185,7 +185,7 @@ export async function compileTestWorker(project, log) {
       externs,
       types: [type],
       package: { description: name },
-      cfg: [],
+      cfg: role === "worker" && name === testLibrary ? ["test"] : [],
     });
     log("Rust  " + role + " · " + name);
     const bytes = await driver.compile(name, type);

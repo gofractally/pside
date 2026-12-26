@@ -12,6 +12,14 @@ This runs 23 checks for editor behavior, including change boundaries, API annota
 
 [Headcount](ui/examples/headcount/tests), [Fresh Gate](ui/examples/gate/tests) and [One Seat](ui/examples/oneseat/tests) each include their own test manifest. In a PsiDE editor with nested project support, open **Tests** and select the tutorial under **Workspace**. Each tutorial also runs as a separate folder via **Open folder** from a local checkout. Fresh Gate compiles its Rust module locally.
 
+## Network packages
+
+For a project using the `network-v1` profile, **Build** checks the installed SDK against the repository's lock and compiles the declared service, query service, plugins, site and companion services. **Release ZIP** exports these files and the source snapshot. **Verify release** rebuilds the snapshot. To upgrade a package on the private development chain, open the same checkout in PsiDE for Mac. A hosted editor cannot authorize changes to independent system accounts.
+
+To try the workflow, open [gofractally/tokens](https://github.com/gofractally/tokens). Select **Tests**, check for **Working files** and select **Run all**. A browser worker compiles the Rust ledger tests directly from the library sources. The scratch module is discarded after testing. **Discover** lists test names without invoking the Rust compiler. A full release build can take several minutes. Save the Rust SDK through **Offline** before disconnecting.
+
+The [network SDK profile](ui/network) keeps its pinned driver revisions separate from the editor’s own build recipe. Its compiler and library blobs come from the existing SDK. To check both SDK input lists and the offline manifest, run `node tools/network-sdk.mjs PATH_TO_PSIDE_KIT`. Add `--update` after changing the profile to refresh the offline hashes. Updating the profile requires reviewing the corresponding SDK and project locks together.
+
 ## Using PsiDE
 
 - [Start a project, test it and publish to the App Store](https://github.com/gofractally/psibase/blob/8874727ab8c0ba5925a73fbfea8ea48741cbd26e/packages/user/PsiDE/ide/README.md)
