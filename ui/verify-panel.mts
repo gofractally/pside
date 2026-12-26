@@ -1,26 +1,62 @@
+import type { WorkerRequest } from "./worker.mjs";
+import type { Tree } from "./git.mjs";
+
+type VerificationRequest = NonNullable<WorkerRequest["verify"]>;
+export interface VerificationReport {
+  account?: string;
+  status: "verified" | "partial" | "mismatch" | "unavailable";
+  summary: string;
+  errors: string[];
+  cid?: string;
+  bundle?: string;
+  source?: string;
+  release?: string;
+  sdk?: string;
+  files: {
+    path:string; kind:string; status:string; reason?:string;
+    expected?:string; actual?:string;
+  }[];
+}
+export type VerificationReply =
+  | {progress:string}
+  | {error:string}
+  | {report:VerificationReport; source:Tree | null};
+interface Options {
+  current(): {files:Tree} | null | undefined;
+  save(blob:Blob, name:string): void;
+  open(name:string, files:Tree): Promise<unknown>;
+  network(): string | undefined | null;
+}
 import { buildThreads } from "./build-jobs.mjs";
 // Only the trusted SDK worker reads and rebuilds an untrusted release. The
 // editor receives plain results. Opening the source is a separate action.
-export function verification({ current, save, open, network }) {
-  const $ = (id) => document.getElementById(id),
-    dialog = $("verification");
+export function verification({ current, save, open, network }:Options) {
+  function $(id:string):HTMLElement;
+  function $<T extends HTMLElement>(id:string, ctor:new () => T):T;
+  function $(id:string,ctor:typeof HTMLElement = HTMLElement) {
+    const el = document.getElementById(id);
+    if (!(el instanceof ctor)) throw Error("Missing verification control " + id);
+    return el;
+  }
+  const dialog = $("verification",HTMLDialogElement);
   const box = $("check-result"),
     headline = $("verify-status"),
-    start = $("verify-run");
-  const file = $("verify-input"),
-    mode = $("verify-mode"),
-    address = $("verify-network");
-  let worker, timer, report, snapshot;
+    start = $("verify-run", HTMLButtonElement);
+  const file = $("verify-input", HTMLInputElement),
+    mode = $("verify-mode", HTMLSelectElement),
+    address = $("verify-network", HTMLInputElement);
+  let worker:Worker | null = null, timer:number | undefined;
+  let report:VerificationReport | null = null, snapshot:Tree | null = null;
   function stop() {
     worker?.terminate();
     worker = null;
     clearTimeout(timer);
     start.disabled = false;
     start.textContent = "Verify";
-    for (const el of dialog.querySelectorAll("select,input"))
+    for (const el of dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement>("select,input"))
       el.disabled = false;
   }
-  const el = (tag, text, cls = "") => {
+  const el = (tag:string, text:string, cls = "") => {
     const x = document.createElement(tag);
     x.textContent = text;
     x.className = cls;
@@ -44,7 +80,7 @@ export function verification({ current, save, open, network }) {
           ? "Select a release ZIP containing a source/ directory."
           : "Read the public App Store version and verify the complete folder by content ID. Some networks restrict public reads.";
   }
-  function show(data, source) {
+  function show(data:VerificationReport, source:Tree | null) {
     stop();
     report = data;
     snapshot = source;
@@ -66,7 +102,7 @@ export function verification({ current, save, open, network }) {
       ["Source", data.source],
       ["Release", data.release],
       ["SDK", data.sdk],
-    ]) {
+    ] as const) {
       if (!value) continue;
       const row = el("div", "", "hash-row");
       row.append(el("b", label), el("code", value));
@@ -74,7 +110,7 @@ export function verification({ current, save, open, network }) {
     }
     const list = el("div", "", "checks-list");
     for (const entry of [...data.files].sort(
-      (a, b) => (a.status === "match") - (b.status === "match"),
+      (a, b) => Number(a.status === "match") - Number(b.status === "match"),
     )) {
       const row = el("details", ""),
         title = el("summary", "");
@@ -89,14 +125,14 @@ export function verification({ current, save, open, network }) {
           entry.expected,
         ],
         ["Supplied", entry.actual],
-      ]) {
+      ] as const) {
         if (value) row.append(el("code", label + "  " + value));
       }
       list.append(row);
     }
     box.append(list);
   }
-  function fail(reason) {
+  function fail(reason:string) {
     stop();
     clear();
     headline.className = "mismatch";
@@ -105,7 +141,8 @@ export function verification({ current, save, open, network }) {
   }
   $("verify").onclick = () => {
     const built = current();
-    mode.querySelector('[value="local"]').disabled = !built;
+    const local = mode.querySelector<HTMLOptionElement>('[value="local"]');
+    if (local) local.disabled = !built;
     mode.value = built ? "local" : "zip";
     if (!address.value) address.value = network() || "";
     update();
@@ -120,6 +157,7 @@ export function verification({ current, save, open, network }) {
   };
   $("verify-close").onclick = () => dialog.close();
   $("verify-open").onclick = async () => {
+    if (!snapshot || !report) return;
     const src = snapshot;
     const label = (report.account || "App") + " · snapshot";
     dialog.close();
@@ -139,37 +177,40 @@ export function verification({ current, save, open, network }) {
       return;
     }
     clear();
-    const request = {};
+    let request:VerificationRequest;
+    const transfer: Transferable[] = [];
     try {
       if (mode.value === "local") {
-        if (!current()) throw Error("Build this project first.");
-        request.files = current().files;
+        const built = current();
+        if (!built) throw Error("Build this project first.");
+        request = {files:built.files};
       } else if (mode.value === "network") {
-        request.network = address.value.trim();
-        request.account = $("verify-account").value.trim();
+        request = {network:address.value.trim(),account:$("verify-account", HTMLInputElement).value.trim()};
         if (!request.network || !request.account)
           throw Error("Enter the network and an app account or folder CID.");
       } else {
-        const zip = file.files[0];
+        const zip = file.files?.[0];
         if (!zip || zip.size > 67108864)
           throw Error("Choose a release ZIP up to 64 MiB.");
         // WebKit cannot dereference a local File from an opaque blob worker.
         // Read the selected file in the page, transfer only its bytes.
-        request.zip = new Uint8Array(await zip.arrayBuffer());
+        const buffer = await zip.arrayBuffer();
+        request = {zip:new Uint8Array(buffer)};
+        transfer.push(buffer);
         if (
           !dialog.open ||
-          file.files[0] !== zip ||
+          file.files?.[0] !== zip ||
           worker ||
           mode.value !== "zip"
         )
           return;
       }
       start.textContent = "Cancel";
-      for (const el of dialog.querySelectorAll("select,input"))
+      for (const el of dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement>("select,input"))
         el.disabled = true;
       headline.textContent = "Starting an isolated build…";
       const job = (worker =
-        globalThis.startPsiWorker?.() ??
+        (globalThis as typeof globalThis & {startPsiWorker?:()=>Worker}).startPsiWorker?.() ??
         new Worker(new URL("./worker.mjs", import.meta.url), {
           type: "module",
         }));
@@ -177,21 +218,21 @@ export function verification({ current, save, open, network }) {
         () => fail("Verification exceeded fifteen minutes."),
         900000,
       );
-      job.onmessage = ({ data }) => {
+      job.onmessage = ({ data }:MessageEvent<VerificationReply>) => {
         if (worker !== job) return;
-        if (data.progress) headline.textContent = data.progress;
-        if (data.error) fail(data.error);
-        if (data.report) show(data.report, data.source);
+        if ("progress" in data) headline.textContent = data.progress;
+        if ("error" in data) fail(data.error);
+        if ("report" in data) show(data.report, data.source);
       };
       job.onerror = (e) => {
         if (worker === job) fail(e.message || "Verification worker stopped.");
       };
       job.postMessage(
-        { verify: request, buildThreads: buildThreads() },
-        request.zip ? [request.zip.buffer] : [],
+        { verify: request, buildThreads: buildThreads() } satisfies WorkerRequest,
+        transfer,
       );
     } catch (e) {
-      fail(e.message);
+      fail(e instanceof Error ? e.message : String(e));
     }
   };
 }

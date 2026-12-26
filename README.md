@@ -31,3 +31,42 @@ The build includes the source files, release metadata and generated artifacts. T
 Open **Editor settings → Build threads** to choose Auto or a limit from one to four. The choice stays on this device and applies to builds, AI checks and verification. Auto considers the CPU and memory information your browser shares. Use one thread on a device that runs low on memory. Verification always starts from source.
 
 Try [App Store](https://github.com/gofractally/appstore) to follow a live query from its Rust client plugin into the React catalog. The sandbox uses disposable sample data for installing, reviewing and removing apps.
+
+## TypeScript and IntelliSense
+
+Open a TypeScript file. **Ctrl+Space** offers completions. Point at a symbol or use **Ctrl+I** for its type and documentation. **F12** follows a definition, **Shift+F12** finds references and **F2** previews a rename. Review the edits before applying them. The shortcuts work with standard editing and Vim. The language service runs in a worker on this device.
+
+Build and Verify enforce `"typescript": "strict"` in this project's `pside.json`. The editor, compiler worker, Git and AI adapters, and release explorer have TypeScript sources. Shared runtime libraries use ES modules. Templates and examples are projects in their own right. Open them separately to check them against their own schemas. Editor builds use the pinned compiler without running scripts from the checkout.
+
+### Typed inter-app calls
+
+Keep the exact client contract under `deps/<account>/client-api.json`. Use `import type` for the generated client methods. The SDK checks a project's own pinned client contract against the compiled plugin. For example, PsiDE checks that Git's signing payload and response still match the adapter it calls.
+
+```ts
+import type { Methods } from "@psibase/github";
+type Authorization = Methods["authorize"]["args"];
+const request: Authorization = { repo: "gofractally/pside", write: false };
+```
+
+For service calls, pin the service through **Dependencies**. Use the generated `Service` interface inside an authorized adapter. The Tokens service requires a token ID, structured addresses, an integer quantity in base units, a memo, data, flags and terms. Let the caller provide the authorized arguments and policy for the transfer.
+
+```ts
+import type { Service } from "@psibase/tokens";
+type Transfer = Parameters<Service["transfer"]>[0];
+
+export function transfer(tokens: Pick<Service, "transfer">, args: Transfer) {
+  return tokens.transfer(args);
+}
+```
+
+The type import generates no runtime code or permissions. A client plugin still requests the operation through the normal authorization flow. Validate untrusted input at runtime and test rejected permissions as well as success.
+
+### Agent tools
+
+Use `typecheck` for project diagnostics and `intellisense` for symbol queries. Positions accept one-based line and column or a zero-based UTF-16 offset. Rename returns proposed edits for review. On the command line, point `SDK` at a prepared installation and run these commands from this project.
+
+```sh
+"$SDK/bin/clpsi" pside agent --sdk "$SDK" --project . --tool typecheck
+"$SDK/bin/clpsi" pside agent --sdk "$SDK" --project . --tool intellisense \
+  --query '{"kind":"diagnostics","path":"ui/desk.mts"}'
+```

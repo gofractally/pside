@@ -1,10 +1,81 @@
+import type { SourceFiles, LanguageCommand } from "./typecheck.mjs";
+
+// Both the interactive editor and AI checks send structured clone data here.
+// A step command reuses a debug session. Only launch receives the source tree.
+type DebugCommand = {
+  action: "launch" | "continue" | "stepInto" | "stepOver" | "stepOut" |
+          "stepBack" | "inspect" | "breakpoints";
+  method?: string;
+  path?: string;
+  user?: string;
+  args?: unknown;
+  steps?: object[];
+  breakpoints?: {path: string; line: number}[];
+};
+type VerifyInput = {files: SourceFiles} | {zip: Uint8Array} | {network: string; account: string};
+type LabCommand =
+  | {type: "boot"; plugin: Uint8Array; account: string; services?: Record<string, Uint8Array>; seed?: boolean}
+  | ({session: number; seq?: number} & (
+    | {type: "snapshot" | "suspend"}
+    | {type: "start"; user: string}
+    | {type: "decision"; id: string; allow: boolean}
+    | {type: "live" | "ledger-query"; id: number; query: Uint8Array}
+    | {type: "stop"; id: number}
+    | {type: "call"; id: number; method: string; args: object}
+  ));
+export interface WorkerRequest {
+  seq?: number | string;
+  reply?: number;
+  buildThreads?: number | "auto";
+  debug?: DebugCommand;
+  files?: SourceFiles;
+  typecheck?: boolean;
+  intellisense?: {
+    kind: LanguageCommand;
+    path: string;
+    line?: number;
+    column?: number;
+    offset?: number;
+    newName?: string;
+  };
+  verifyDraft?: boolean;
+  artifacts?: SourceFiles;
+  verify?: VerifyInput;
+  lab?: LabCommand;
+  runChain?: boolean;
+  script?: string | null;
+  clean?: boolean;
+  clearCache?: boolean;
+  nativePreview?: boolean;
+  runServiceChecks?: boolean;
+}
+
+type Lab = Awaited<ReturnType<typeof import("./live.mjs").createLab>>;
+type DebugSession = Awaited<ReturnType<typeof import("./debug-session.mjs").debugSession>>;
+interface BuildOutput {
+  files: SourceFiles;
+  account?: string;
+  preview?: Uint8Array;
+  nativeView?: Uint8Array;
+  previewError?: string;
+  checkedService?: Pick<Awaited<ReturnType<typeof import("./test-funding.mjs").testFunding>>, "checks" | "refused" | "balances">;
+}
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+function requireSource(files?: SourceFiles): SourceFiles {
+  if (!files) throw Error("The worker needs a project snapshot.");
+  return files;
+}
+
 import { setBuildThreads } from "./build-jobs.mjs";
-let lab, debuggerSession;
+let lab: Lab | undefined;
+let debuggerSession: DebugSession | undefined;
 const previewCache = {};
 import { treeId } from "./git.mjs";
 import { checkPinned as checkSDK, toolchain } from "./pinned.mjs";
 import { fingerprint } from "./files.mjs";
-onmessage = async (e) => {
+onmessage = async (e: MessageEvent<WorkerRequest>) => {
   if (e.data?.reply != null) return; // Dedicated listener handles embedded SDK reads.
   const { seq, files } = e.data;
   if (files || e.data.verify || e.data.buildThreads != null) setBuildThreads(e.data.buildThreads ?? "auto");
@@ -12,7 +83,7 @@ onmessage = async (e) => {
     if (e.data.debug) {
       if (e.data.debug.action === "launch") {
         const { debugSession } = await import("./debug-session.mjs");
-        debuggerSession = await debugSession(files, e.data.debug, (line) =>
+        debuggerSession = await debugSession(requireSource(files), e.data.debug, (line?: string) =>
           postMessage({ seq, line }),
         );
       }
@@ -21,9 +92,12 @@ onmessage = async (e) => {
       postMessage({ seq, debug });
       return;
     }
-    if (e.data.typecheck || e.data.verifyDraft) {
+    if (e.data.typecheck || e.data.verifyDraft || e.data.intellisense !== undefined) {
       const { inspectDraft } = await import("./ai-check.mjs");
-      const result = await inspectDraft(files, e.data, (line) =>
+      const result = await inspectDraft(requireSource(files), {
+        typecheck: e.data.typecheck, verifyDraft: e.data.verifyDraft,
+        intellisense: e.data.intellisense, artifacts: e.data.artifacts,
+      }, (line?: string) =>
         postMessage({ seq, line }),
       );
       postMessage({ seq, result });
@@ -31,24 +105,25 @@ onmessage = async (e) => {
     }
     if (e.data.verify) {
       const input = e.data.verify;
-      const log = (progress) => postMessage({ progress });
-      let bundle = input.files,
-        cid;
-      if (input.zip) {
+      const log = (progress?: string) => postMessage({ progress });
+      let bundle: SourceFiles, cid: string | undefined;
+      if ("zip" in input) {
         const { unpack } = await import("./archive.mjs");
         bundle = await unpack(input.zip);
-      } else if (input.network) {
+      } else if ("network" in input) {
         const { readStore } = await import("./store-read.mjs");
         ({ files: bundle, cid } = await readStore(
           input.network,
           input.account,
           log,
         ));
-      }
-      const { verifyBundle, extractSource } = await toolchain(bundle);
-      const report = await verifyBundle(bundle, log);
-      report.bundle = await fingerprint(bundle);
-      if (cid) report.cid = cid;
+      } else bundle = input.files;
+      const { verifyBundle, extractSource } = await toolchain();
+      const report = {
+        ...await verifyBundle(bundle, log),
+        bundle: await fingerprint(bundle),
+        ...(cid && {cid}),
+      };
       const source = report.source ? extractSource(bundle) : null;
       postMessage({ report, source });
       return;
@@ -59,14 +134,15 @@ onmessage = async (e) => {
         if (m.type === "boot") {
           const { createLab } = await import("./live.mjs");
           lab = await createLab(
-            (msg) => postMessage({ lab: msg }),
+            (msg: unknown) => postMessage({ lab: msg }),
             m.plugin,
             m.seed,
             m.services,
             m.account,
           );
         } else {
-          let ok = true;
+          if (!lab) throw Error("Start the test chain first.");
+          let ok: boolean | undefined = true;
           if (m.type === "start") lab.start(m.user, m.session);
           else if (m.type !== "snapshot") ok = await lab.handle(m);
           if (m.seq)
@@ -82,7 +158,7 @@ onmessage = async (e) => {
         }
       } catch (err) {
         postMessage({
-          lab: { type: "fault", message: String(err.message || err) },
+          lab: { type: "fault", message: describe(err) },
         });
       }
       return;
@@ -92,15 +168,16 @@ onmessage = async (e) => {
       postMessage({ chainReport: await execute(e.data.script) });
       return;
     }
+    if (!files) throw Error("Build requires a source tree.");
     const tree = await treeId(files);
     const sdk = files.has("pside.lock") ? await checkSDK(files) : null;
     if (sdk)
       postMessage({ seq, line: "SDK  " + sdk.slice(0, 12) + " · verified" });
     const { build } = await import("./engine.mjs");
-    const { buildWithArtifacts, withSource } = await toolchain(files);
-    const output = await buildWithArtifacts(
+    const { buildWithArtifacts, withSource } = await toolchain();
+    const output: BuildOutput = await buildWithArtifacts(
       files,
-      (line) => postMessage({ seq, line }),
+      (line?: string) => postMessage({ seq, line }),
       previewCache,
       {
         sdk,
@@ -130,7 +207,7 @@ onmessage = async (e) => {
       try {
         output.nativeView = await nativeView(view, build);
       } catch (err) {
-        output.previewError = err.message;
+        output.previewError = describe(err);
       }
     }
     if (
@@ -141,7 +218,7 @@ onmessage = async (e) => {
       const { testFunding } = await import("./test-funding.mjs");
       const { checks, refused, balances } = await testFunding(
         output.files,
-        (line) => postMessage({ seq, line }),
+        (line?: string) => postMessage({ seq, line }),
       );
       output.checkedService = { checks, refused, balances };
     }
@@ -153,7 +230,9 @@ onmessage = async (e) => {
     ) {
       const { sourceLayout } = await import("./layout.mjs");
       const preview = new Map(files);
-      preview.set("ui/adapter.ts", files.get("tests/adapter.ts"));
+      const adapter = files.get("tests/adapter.ts");
+      if (!adapter) throw Error("Missing test adapter.");
+      preview.set("ui/adapter.ts", adapter);
       const settings = JSON.parse(
         new TextDecoder().decode(files.get("pside.json")),
       );
@@ -175,7 +254,7 @@ onmessage = async (e) => {
           if (path.startsWith("schema/")) view.set(path, data);
         output.preview = await localView(view, build);
       } catch (err) {
-        output.previewError = err.message;
+        output.previewError = describe(err);
       }
     }
     postMessage({
@@ -183,6 +262,6 @@ onmessage = async (e) => {
       result: { ...output, tree, sdk, hash: await fingerprint(output.files) },
     });
   } catch (e) {
-    postMessage({ seq, error: String(e.message || e) });
+    postMessage({ seq, error: describe(e) });
   }
 };

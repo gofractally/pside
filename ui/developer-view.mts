@@ -1,3 +1,6 @@
+import type { DeveloperRelease } from "./developer.mjs";
+import type { ApiType, Method } from "./developer-reader.mjs";
+import type { Repository, Tree } from "./git.mjs";
 import { releaseMethods, releaseTypes } from "./developer-reader.mjs";
 import { appAccount, displayFile, inspectRelease } from "./developer.mjs";
 import { byteCount, safePath } from "./files.mjs";
@@ -6,9 +9,28 @@ import { releaseRepository } from "./release-git.mjs";
 
 const encode = new TextEncoder();
 const utf8 = new TextDecoder("utf-8", {fatal:true});
-const read = (files, path) => JSON.parse(utf8.decode(files.get(path)));
+type Replacement = [string, string];
+type Member = ApiType | Method;
+type IndexedRelease = DeveloperRelease & { methods: Method[]; types: ApiType[] };
+type ExplorerOptions = {
+  network(): string | null | undefined;
+  open(name:string, files:Tree, imported:{gitRepo:Repository}): Promise<unknown>;
+  readRelease?: typeof inspectRelease;
+};
+const sections = ["docs", "methods", "types", "paths", "schemas", "metadata"] as const;
+type Section = typeof sections[number];
+const knownSection = (key?:string): key is Section =>
+  sections.some(section => section === key);
+function read(files: Tree, path: string): Record<string,unknown> {
+  const data: unknown = JSON.parse(utf8.decode(files.get(path)));
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("Invalid " + path);
+  return Object.fromEntries(Object.entries(data));
+}
+function message(error:unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
 
-export function forkIssue(release) {
+export function forkIssue(release: DeveloperRelease) {
   const { source, project, account } = release;
   if (!source.size) return "No source snapshot was published for this release.";
   if (!project || !source.has("pside.json"))
@@ -36,8 +58,8 @@ export function forkIssue(release) {
 // Only rewrite known first-party identity checks in the corresponding recipe.
 // In particular, @git and @github are *dependencies* of a forked PsiDE. Never
 // rewrite those calls, SDK names, Git URLs, or any fixed companion allowlist.
-function targetUI(files, role, previous, next) {
-  const patch = (name, edits) => {
+function targetUI(files:Tree, role:string | undefined, previous:string, next:string) {
+  const patch = (name:string, edits:Replacement[]) => {
     const path = "ui/" + name;
     if (!files.has(path)) return;
     const text = utf8.decode(files.get(path));
@@ -45,20 +67,23 @@ function targetUI(files, role, previous, next) {
       data.replaceAll(before, after), text);
     if (result !== text) files.set(path, encode.encode(result));
   };
-  const host = [
+  const host:Replacement = [
     'hostname.startsWith("' + previous + '.")',
     'hostname.startsWith("' + next + '.")',
   ];
-  const cut = (field) => [
+  const cut = (field:string): Replacement => [
     field + ".slice(" + (previous.length + 1) + ")",
     field + ".slice(" + (next.length + 1) + ")",
   ];
-  const service = (prefix) => [prefix + '"' + previous + '"', prefix + '"' + next + '"'];
+  const service = (prefix:string): Replacement => [prefix + '"' + previous + '"', prefix + '"' + next + '"'];
   if (role === "git") {
-    for (const file of ["app.js", "install.mjs"])
+    for (const file of ["app.js", "app.ts", "install.mjs", "install.ts", "install.mts"])
       patch(file, [host, cut("home.hostname")]);
   } else if (role === "github") {
-    patch("app.js", [service("state.service !== ")]);
+    for (const file of ["app.js", "app.ts", "catalog.js", "catalog.ts"])
+      patch(file, [service("state.service !== "), service("state.service === ")]);
+    for (const file of ["clone.js", "clone.ts"])
+      patch(file, [["Local copy · " + previous + "/", "Local copy · " + next + "/"]]);
   } else if (role === "pside") {
     patch("ai-panel.mjs", [host, cut("location.host")]);
     patch("ai-capture.mjs", [
@@ -70,14 +95,24 @@ function targetUI(files, role, previous, next) {
       ["home.hostname.replace(/^" + previous + "\\./", "home.hostname.replace(/^" + next + "\\./"],
     ]);
     patch("store-read.mjs", [service("here === host(")]);
-    patch("git-app.mjs", [service("service !== ")]);
+    // Git scopes a new repository under the caller's account. Rebind the
+    // local receipt check, keeping @psibase/git and remote URLs untouched.
+    for (const file of ["git-app.mjs", "git-app.mts"])
+      patch(file, [
+        service("service !== "),
+        ['result?.name !== "' + previous + '/" + name', 'result?.name !== "' + next + '/" + name'],
+        ["Leave out the " + previous + "/ prefix.", "Leave out the " + next + "/ prefix."],
+      ]);
+    patch("index.html", [
+      ['<label>' + previous + '/<input id="git-create-name"', '<label>' + next + '/<input id="git-create-name"'],
+    ]);
     patch("github-vault.mjs", [host, cut("origin.hostname"), service("state?.service === "),service("[page.location.origin, ")]);
   }
 }
 
 // The first commit is the untouched release. The fork changes only declared
 // app accounts, never an upstream URL, SDK recipe or arbitrary source text.
-export async function forkRelease(release, next) {
+export async function forkRelease(release:DeveloperRelease, next:string) {
   const issue = forkIssue(release);
   if (issue) throw Error(issue);
   const { account, cid, source, manifest } = release;
@@ -90,39 +125,44 @@ export async function forkRelease(release, next) {
     : await commit(source, null, "Import @" + account + " from the App Store\n\nRelease " + cid, "PsiDE Import");
   const files = new Map(source);
   const path = files.has("psibase.json") ? "psibase.json" : "release/psibase.json";
-  const write = (path, value) => files.set(path, encode.encode(JSON.stringify(value,null,2) + "\n"));
+  const write = (path:string, value:unknown) => files.set(path, encode.encode(JSON.stringify(value,null,2) + "\n"));
   const app = read(files, path);
   app.account = next;
   write(path, app);
   const project = read(files, "pside.json");
   let changed = false;
-  for (const part of project.components || []) {
+  for (const part of Array.isArray(project.components) ? project.components : []) {
     if (part?.account === account) { part.account = next; changed = true; }
   }
   if (changed) write("pside.json", project);
-  targetUI(files, project.selfHost?.app, account, next);
+  targetUI(files, release.project?.selfHost?.app, account, next);
   const gitRepo = await commit(files, initial, "Fork @" + account + " as @" + next + "\n\nRelease " + cid);
   return {files, gitRepo};
 }
 
-const $ = (id) => document.getElementById(id);
-function node(tag, value) {
+function $(id:string): HTMLElement;
+function $<T extends HTMLElement>(id:string, ctor:new () => T):T;
+function $(id:string,ctor:typeof HTMLElement = HTMLElement) {
+  const el = document.getElementById(id);
+  if (!(el instanceof ctor)) throw Error("Missing explorer control " + id);
+  return el;
+}
+function node<K extends keyof HTMLElementTagNameMap>(tag:K, value:string | null) {
   const el = document.createElement(tag);
   el.textContent = value;
   return el;
 }
-export function attachDeveloper({ network, open, readRelease = inspectRelease }) {
-  const dialog = $("developer"), importer = $("dev-import");
+export function attachDeveloper({ network, open, readRelease = inspectRelease }: ExplorerOptions) {
+  const dialog = $("developer", HTMLDialogElement), importer = $("dev-import", HTMLDialogElement);
   const status = $("dev-status"), content = $("dev-content");
-  const account = $("dev-account"), history = $("dev-history");
-  let release, sequence = 0, busy = false;
-  let markdown;
-  const list = $("dev-list"), search = $("dev-search");
+  const account = $("dev-account", HTMLInputElement), history = $("dev-history", HTMLSelectElement);
+  let release:IndexedRelease | undefined, sequence = 0, busy = false;
+  let markdown: (parent:HTMLElement, content:string) => void;
+  const list = $("dev-list"), search = $("dev-search", HTMLInputElement);
   const path = $("dev-path"), body = $("dev-text"), original = $("dev-original");
   const labels = {docs:"guides", methods:"methods or types", types:"types or fields",
     paths:"source files", schemas:"schema files", metadata:"release files"};
-  function renderMethod(item) {
-    const isMethod = !!item.parameters;
+  function renderMethod(item:Member, current:IndexedRelease) {
     const title = node("h3",item.name);
     const tag = node("small",[item.section, item.scope].filter(Boolean).join("  ·  "));
     const sig = node("pre", item.signature);
@@ -130,14 +170,14 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
     body.append(tag, title);
     if (item.description) markdown(body, item.description);
     body.append(sig);
-    for (const [label,content] of [["Who can call",item.auth],["Notifications",item.emits]]) {
+    for (const [label,content] of [["Who can call",item.auth],["Notifications",item.emits]] as const) {
       if (content) { body.append(node("h4",label)); markdown(body,content); }
     }
     if (item.example) body.append(node("h4","Example"),node("pre",item.example));
-    if (!isMethod) return;
+    if (!("parameters" in item)) return;
     const fields = node("dl","");
     fields.className = "dev-fields";
-    function field(name, type, note) {
+    function field(name:string, type:string, note:string) {
       const key = node("dt",name);
       const value = node("dd","");
       value.append(node("code",type));
@@ -160,7 +200,7 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
     const names = new Set(item.signature.match(/[a-zA-Z_]\w*/g));
     const kind = item.section === "Queries" ? "GraphQL types" :
       ["Client","Live queries"].includes(item.section) ? "Client types" : "Types";
-    const related = release.types.filter(row =>
+    const related = current.types.filter(row =>
       row.section === kind && names.has(row.name) &&
       (kind !== "Types" || row.scope === item.scope)).slice(0, 12);
     if (related.length) {
@@ -172,29 +212,31 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
       }
     }
   }
-  function section(name, selected) {
+  function section(name:Section | "git", selected?:string | Member) {
+    if (!release) return;
+    const current = release;
     for (const button of $("dev-views").querySelectorAll("button")) {
       const key = button.dataset.view;
       button.setAttribute("aria-pressed", String(key === name));
-      if (key !== "git") button.disabled = !release[key].length;
+      if (knownSection(key)) button.disabled = !current[key].length;
     }
     $("dev-browser").hidden = name === "git";
     $("dev-git").hidden = name !== "git";
     if (name === "git") return;
-    const rows = release[name];
-    const docs = name === "docs", api = name === "methods" || name === "types";
-    const entry = selected ?? (name === "paths" ? "source/" + release.project?.entry : null);
+    const rows: (string | Member)[] = current[name];
+    const docs = name === "docs";
+    const entry = selected ?? (name === "paths" ? "source/" + current.project?.entry : null);
     search.value = "";
     search.placeholder = "Find " + labels[name];
     search.setAttribute("aria-label",search.placeholder);
     const index = rows.map(item => {
       let label, detail = "", group = "", match;
-      if (api) {
+      if (typeof item !== "string") {
         label = item.name;
-        if (item.scope?.startsWith(release.account + "+")) detail = "@" + item.scope;
+        if (item.scope?.startsWith(current.account + "+")) detail = "@" + item.scope;
         group = item.section;
-        match = [item.name,item.section,item.scope,item.signature,item.description,item.returns,item.auth,item.emits,item.example,
-          ...((item.parameters || []).map(p => p.description))].join(" ");
+        match = [item.name,item.section,item.scope,item.signature,item.description,"returns" in item ? item.returns : "",item.auth,item.emits,item.example,
+          ...("parameters" in item ? item.parameters.map(p => p.description) : [])].join(" ");
       } else {
         const short = item.replace(/^source\//,"");
         const slash = short.lastIndexOf("/");
@@ -202,7 +244,7 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
         detail = short.slice(0,Math.max(0,slash));
         match = short;
         if (docs && item.endsWith(".md")) {
-          const part = release.files.get(item)?.subarray(0,32768);
+          const part = current.files.get(item)?.subarray(0,32768);
           const doc = part ? new TextDecoder().decode(part) : "";
           const heading = doc.match(/^# +(.{1,96})$/m)?.[1];
           if (heading) { label = heading; detail = short; }
@@ -211,28 +253,28 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
       }
       return {item,label,detail,group,match:match.toLowerCase()};
     });
-    function select(row, button) {
+    function select(row:typeof index[number], button:HTMLButtonElement) {
       const item = row.item;
       list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed","true");
       body.replaceChildren();
       original.hidden = true;
       body.className = "";
-      path.textContent = api ? row.group + " / " + row.label : item;
+      path.textContent = typeof item !== "string" ? row.group + " / " + row.label : item;
       list.querySelector(".dev-toc")?.remove();
-      if (api) {
+      if (typeof item !== "string") {
         body.className = "dev-prose dev-reference";
-        renderMethod(item);
+        renderMethod(item,current);
         original.hidden = false;
         original.textContent = "View schema";
         original.onclick = () => section("schemas",item.origin);
       } else {
-        const value = displayFile(release.files.get(item),item);
+        const value = displayFile(current.files.get(item),item);
         if (docs && /(?:\.mdx?|\/README)$/i.test(item)) {
           body.className = "dev-prose";
           markdown(body,value);
           if (value.length > 32768) body.append(node("p","For the rest of this guide, open the original file."));
-          if (release.paths.includes(item)) {
+          if (current.paths.includes(item)) {
             original.hidden = false;
             original.textContent = "View source";
             original.onclick = () => section("paths",item);
@@ -291,12 +333,12 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
     search.oninput = filter;
     filter();
   }
-  const show = (data) => {
-    release = {...data, methods:releaseMethods(data), types:releaseTypes(data)};
+  const show = (data:DeveloperRelease) => {
+    const current = release = {...data, methods:releaseMethods(data), types:releaseTypes(data)};
     const issue = forkIssue(data);
     status.textContent = issue || "@" + data.account + " · " + data.source.size + (data.source.size === 1 ? " source file · " : " source files · ") +
       data.schemas.length + (data.schemas.length === 1 ? " schema" : " schemas") + " · Rebuild with Verify to check the release.";
-    $("dev-fork").disabled = !!issue;
+    $("dev-fork", HTMLButtonElement).disabled = !!issue;
     $("dev-cid").textContent = data.cid;
     history.replaceChildren(...data.versions.map(({version,label,origin}) =>
       new Option(label + " · " + origin + " · " + version.slice(0,14),version)));
@@ -313,9 +355,9 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
     if (!repo.commit && !repo.head) git.append(node("p", "This release has no Git commit ID."));
     git.append(node("p", "Repository details come from the publisher. A local fork starts from the released files. It does not download earlier commits or connect to a remote."));
     content.hidden = false;
-    section(["docs","methods","types","paths","schemas","metadata"].find(key => release[key].length) || "git");
+    section(sections.find(key => current[key].length) || "git");
   };
-  const load = async (name, version) => {
+  const load = async (name:string, version?:string) => {
     const id = ++sequence;
     release = undefined;
     content.hidden = true;
@@ -332,58 +374,60 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease })
       if (dialog.open && id === sequence) show(result);
     } catch (error) {
       if (id === sequence) status.textContent = (version
-        ? "This revision may no longer be available. Press Explore for the current release. " : "") + error.message;
+        ? "This revision may no longer be available. Press Explore for the current release. " : "") + message(error);
     }
   };
   $("dev-form").onsubmit = (event) => { event.preventDefault(); load(account.value); };
   history.onchange = () => { if (release) load(release.account, history.value); };
   $("dev-views").onclick = (event) => {
-    const name = event.target.dataset.view;
-    if (release && name) section(name);
+    const name = event.target instanceof HTMLElement ? event.target.dataset.view : undefined;
+    if (release && (knownSection(name) || name === "git")) section(name);
   };
   $("dev-close").onclick = () => dialog.close();
   dialog.onclose = () => { ++sequence; };
   $("explore").onclick = () => dialog.showModal();
   $("dev-verify").onclick = () => {
+    if (!release) return;
     const cid = release.cid;
     dialog.close();
     $("verify").click();
-    $("verify-mode").value = "network";
-    $("verify-mode").dispatchEvent(new Event("change"));
-    $("verify-network").value = network();
-    $("verify-account").value = cid;
+    $("verify-mode", HTMLSelectElement).value = "network";
+    $("verify-mode", HTMLSelectElement).dispatchEvent(new Event("change"));
+    $("verify-network", HTMLInputElement).value = network() ?? "";
+    $("verify-account", HTMLInputElement).value = cid;
   };
-  $("dev-fork").onclick = () => {
+  $("dev-fork", HTMLButtonElement).onclick = () => {
+    if (!release) return;
     $("fork-error").textContent = "";
-    $("fork-account").value = "";
+    $("fork-account", HTMLInputElement).value = "";
     $("fork-source").textContent = "Create a separate project from @" + release.account + " · " + release.cid;
     importer.showModal();
   };
   importer.oncancel = (event) => { if (busy) event.preventDefault(); };
-  $("fork-cancel").onclick = () => importer.close();
+  $("fork-cancel", HTMLButtonElement).onclick = () => importer.close();
   $("fork-form").onsubmit = async (event) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !release) return;
     busy = true;
-    const next = $("fork-account").value.trim();
-    $("fork-create").disabled = $("fork-cancel").disabled = $("fork-account").disabled = true;
+    const next = $("fork-account", HTMLInputElement).value.trim();
+    $("fork-create", HTMLButtonElement).disabled = $("fork-cancel", HTMLButtonElement).disabled = $("fork-account", HTMLInputElement).disabled = true;
     try {
       const { files, gitRepo } = await forkRelease(release, next);
       await open(next, files, {gitRepo});
       importer.close();
       dialog.close();
     } catch (error) {
-      $("fork-error").textContent = error.message;
+      $("fork-error").textContent = message(error);
     } finally {
       busy = false;
-      $("fork-create").disabled = $("fork-cancel").disabled = $("fork-account").disabled = false;
+      $("fork-create", HTMLButtonElement).disabled = $("fork-cancel", HTMLButtonElement).disabled = $("fork-account", HTMLInputElement).disabled = false;
     }
   };
   const launch = () => {
     const query = new URLSearchParams(location.search);
     if (!query.has("explore") || importer.open) return;
     if (!dialog.open) dialog.showModal();
-    load(query.get("explore"), query.get("revision") ?? undefined);
+    load(query.get("explore") ?? "", query.get("revision") ?? undefined);
   };
   if (!network()) $("explore").hidden = true;
   window.addEventListener("popstate", launch);

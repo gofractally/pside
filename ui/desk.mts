@@ -1,3 +1,4 @@
+import { attachIntelliSense } from "./intellisense.mjs";
 import { buildThreads, setBuildThreads, threadLimit } from "./build-jobs.mjs";
 import { attachDebugger } from "./debug-panel.mjs";
 import { attachCapture } from "./ai-capture.mjs";
@@ -40,53 +41,99 @@ import { createProject, localInput } from "./project.mjs";
 import { attachChainPanel } from "./chain-panel.mjs";
 import { profile, record, recordText } from "./provenance.mjs";
 import { safePath, textFile, byteCount } from "./files.mjs";
-const $ = (id) => document.getElementById(id),
-  main = document.querySelector("main");
+declare const JSZip: new () => {
+  file(name: string, data:Uint8Array, options:{date:Date;createFolders:boolean;unixPermissions:number}):void;
+  generateAsync(options:{type:"blob";compression:"STORE";platform:"UNIX"}):Promise<Blob>;
+};
+import type {Repository, Tree} from "./git.mjs";
+
+type Repo = Repository & { userAuthor?: string };
+interface RemoteTarget {repo: string; branch: string}
+interface Remote extends RemoteTarget {head: string; localBranch: string; version: string}
+interface Local {key:string; files: Tree; repo?: Repo | null; revision:number}
+interface Sync {signal: AbortSignal; revision: number; files: Tree; before?: Remote; after?: Remote}
+interface Opening {name:string; owner?:string|null; signal?:AbortSignal}
+interface Imported {gitRepo:Repo; link?:Remote}
+interface Stored {files?:Tree; repo?:Repo; version?:string}
+interface Build {account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
+interface Dependency {name:string; methods?:string[]; sources?:string[]; reason?:string}
+interface Example {name:string; folder:string; files:string[]}
+type FileItem = { path:string; name:string; role?:string; generated?:boolean; target?:boolean };
+type Controls = Record<"project" | "implementation" | "test-user" | "debug-source" | "debug-user" | "debug-kind" | "op-branch" | "dev-history" | "verify-mode" | "binding" | "build-threads" | "chain-source" | "chain-filter" | "ai-mode" | "ai-budget" | "starter-type" | "git-ref" | "git-base" | "git-access" | "git-shared" | "git-shared-branch" | "gh-permission" | "gh-pick" | "gh-compare" | "git-path" | "git-start" | "deploy-account", HTMLElementTagNameMap["select"]> &
+  Record<"new-project" | "lab" | "chain" | "open" | "save" | "build" | "deploy" | "mobile-chain" | "add" | "app-view" | "file-view" | "restore" | "debug-open" | "ai-open" | "vim" | "settings" | "rename" | "remove" | "clear" | "widen" | "ui-test" | "rerun" | "export" | "wallet" | "reset-lab" | "debug-close" | "debug-run" | "debug-over" | "debug-into" | "debug-out" | "debug-back" | "debug-stop" | "git" | "github-view" | "explore" | "verify" | "op-close" | "op-access" | "op-scan" | "op-bulk" | "op-more" | "op-next-branches" | "op-folder" | "op-stop" | "op-confirm" | "dev-close" | "dev-read" | "dev-verify" | "dev-fork" | "dev-original" | "fork-cancel" | "fork-create" | "verify-close" | "verify-run" | "verify-download" | "verify-open" | "close-settings" | "clean-build" | "clear-cache" | "chain-edit" | "chain-run" | "chain-download" | "ai-reset" | "ai-keep" | "ai-discard" | "ai-connect" | "ai-refresh" | "ai-folder" | "ai-check" | "ai-apply" | "ai-inspect" | "ai-ask" | "ai-copy" | "ai-back" | "ai-submit" | "ai-stop" | "try-sample" | "copy-prompt" | "use-reply" | "git-local" | "git-remote" | "git-new" | "git-publish" | "git-merge" | "git-rebase" | "git-compare" | "git-request" | "git-create" | "git-manage" | "git-available" | "git-send" | "git-copy" | "git-receive" | "commit-btn" | "pin" | "git-changes" | "bundle" | "receipt" | "gh-open-project" | "gh-forget" | "gh-connect" | "gh-discover" | "gh-more" | "gh-browse" | "gh-full-fetch" | "gh-full-open" | "gh-full-push" | "gh-fetch" | "gh-unlink" | "gh-mode" | "gh-refresh" | "gh-settings" | "gh-more-branches" | "gh-track" | "gh-use" | "gh-older" | "gh-copy" | "gh-import" | "gh-new-branch" | "gh-update" | "gh-open" | "gh-link" | "gh-push" | "git-more" | "git-op-cancel" | "git-op-ok" | "gh-cancel" | "gh-confirm" | "close" | "edit-listing" | "check-accounts" | "manage-accounts" | "new-account" | "switch-account" | "rebind" | "apply", HTMLElementTagNameMap["button"]> &
+  Record<"saved" | "badge" | "read-only" | "state" | "debug-mode" | "debug-args-title" | "debug-depth" | "debug-frame-name" | "debug-count" | "branch" | "cursor" | "target" | "op-scope" | "op-count" | "chain-status" | "ai-project" | "ai-count" | "ai-bytes" | "ai-status" | "git-total" | "gh-vault-note" | "gh-count" | "gh-by" | "gh-remove-note", HTMLElementTagNameMap["span"]> &
+  Record<"directory" | "debug-method" | "debug-line" | "op-filter" | "op-only" | "dev-account" | "dev-search" | "fork-account" | "verify-network" | "verify-account" | "verify-input" | "app-name" | "git-create-name" | "git-sign" | "author" | "message" | "gh-repo" | "gh-branch" | "gh-remember" | "gh-write" | "gh-publish-name" | "gh-search" | "gh-message" | "gh-delete" | "git-name" | "match", HTMLElementTagNameMap["input"]> &
+  Record<"mobile", HTMLElementTagNameMap["nav"]> &
+  Record<"service-picker" | "debug-method-field" | "ai-budget-row" | "ai-paste" | "gh-temporary" | "gh-delete-row" | "git-path-label" | "git-op-start" | "git-op-name" | "confirmLabel", HTMLElementTagNameMap["label"]> &
+  Record<"tree" | "vim-editor" | "debug-lines" | "sandbox-tools" | "frame" | "lab-status-line" | "stats" | "debug-body" | "debug-feedback" | "debug-note" | "debug-chain-fields" | "debug-signature" | "debug-frames" | "debug-variables" | "debug-breakpoints" | "op-catalog" | "op-list" | "op-checkout" | "dev-views" | "dev-nav" | "dev-list" | "dev-file" | "dev-text" | "dev-git" | "network-fields" | "check-result" | "chain-result" | "chain-counts" | "chain-manifest-data" | "chain-steps" | "ai-confirm" | "ai-privacy" | "ai-context" | "ai-files" | "ai-thread" | "ai-draft" | "ai-review" | "git-branches" | "git-integrate" | "git-comparison" | "git-log-label" | "commits" | "gh-connection" | "gh-vault" | "gh-discovery" | "gh-publish" | "gh-branches" | "gh-timeline" | "gh-rows" | "gh-body" | "gh-parents" | "gh-foot" | "gh-review" | "gh-files" | "gh-send" | "git-conflicts" | "listing" | "account-options" | "summary", HTMLElementTagNameMap["div"]> &
+  Record<"filename" | "console-count" | "debug-status" | "ai-title", HTMLElementTagNameMap["b"]> &
+  Record<"account-api" | "preview" | "debug-panel" | "dev-content" | "dev-browser" | "git-here" | "github" | "gh-history" | "gh-inspect", HTMLElementTagNameMap["section"]> &
+  Record<"numbers" | "paint" | "log" | "console-output" | "debug-result" | "git-patch", HTMLElementTagNameMap["pre"]> &
+  Record<"source" | "debug-args" | "ai-task" | "ai-raw" | "ai-reply" | "prompt-body" | "lab-response", HTMLElementTagNameMap["textarea"]> &
+  Record<"app-console" | "debug-config" | "debug-stack" | "debug-scope" | "chain-manifest" | "ai-tools" | "git-account" | "gh-access" | "build-details", HTMLElementTagNameMap["details"]> &
+  Record<"debug-options" | "op-controls" | "gh-controls", HTMLElementTagNameMap["fieldset"]> &
+  Record<"debug-methods", HTMLElementTagNameMap["datalist"]> &
+  Record<"debug-jump" | "dev-form" | "fork-form" | "create" | "git-create-form" | "commit" | "git-op-form" | "confirm", HTMLElementTagNameMap["form"]> &
+  Record<"op-dialog" | "developer" | "dev-import" | "verification" | "editor-settings" | "chain-dialog" | "ai-dialog" | "lab-dialog" | "starter" | "repository" | "git-diff" | "git-operation" | "gh-approval" | "review", HTMLElementTagNameMap["dialog"]> &
+  Record<"op-title" | "developer-title" | "fork-title" | "verify-title" | "setting-title" | "chain-title" | "git-title" | "git-diff-title" | "git-op-title" | "gh-question" | "review-title", HTMLElementTagNameMap["h2"]> &
+  Record<"op-lead" | "op-status" | "dev-status" | "fork-source" | "fork-error" | "verify-note" | "threads-hint" | "settings-status" | "chain-empty" | "ai-folder-help" | "ai-folder-name" | "lab-status" | "starter-info" | "new-error" | "branch-detail" | "git-distance" | "git-access-status" | "git-status" | "git-help" | "gh-help" | "gh-transfer-note" | "gh-status" | "gh-summary" | "gh-guide" | "git-diff-detail" | "git-op-description" | "git-op-error" | "gh-detail" | "release-network" | "owned-help" | "instruction" | "outcome", HTMLElementTagNameMap["p"]> &
+  Record<"op-cost", HTMLElementTagNameMap["small"]> &
+  Record<"op-target" | "dev-path" | "verify-status" | "chain-project" | "gh-owner" | "gh-target" | "gh-name" | "gh-active" | "gh-subject" | "gh-result", HTMLElementTagNameMap["strong"]> &
+  Record<"dev-cid" | "chain-path" | "chain-command", HTMLElementTagNameMap["code"]> &
+  Record<"chain-manifest-title" | "build-summary", HTMLElementTagNameMap["summary"]> &
+  Record<"gh-new-token" | "gh-on-github", HTMLElementTagNameMap["a"]> &
+  Record<"gh-last-step", HTMLElementTagNameMap["li"]> &
+  Record<"gh-local-ref", HTMLElementTagNameMap["bdi"]>;
+function $<K extends keyof Controls>(id: K): Controls[K];
+function $(id:string):HTMLElement;
+function $(id:string) {return document.getElementById(id)!;}
+const main = document.querySelector("main")!;
 const select = $("project"),
   edit = $("source");
-const say = (text) => {
+const messageOf = (err:unknown) => err instanceof Error ? err.message : String(err);
+const say = (text: string) => {
   $("log").textContent += text + "\n";
   $("log").scrollTop = $("log").scrollHeight;
 };
 const decoder = new TextDecoder(),
-  encode = (s) => new TextEncoder().encode(s);
-const text = (bytes) => decoder.decode(bytes);
-const b64 = (a) => {
+  encode = (s: string) => new TextEncoder().encode(s);
+const text = (bytes?: Uint8Array) => decoder.decode(bytes);
+const b64 = (a: Uint8Array) => {
   let s = "";
   for (let i = 0; i < a.length; i += 8192)
     s += String.fromCharCode(...a.subarray(i, i + 8192));
   return btoa(s);
 };
-const size = (bytes) =>
+const size = (bytes: number) =>
   bytes > 1048576
     ? (bytes / 1048576).toFixed(2) + " MB"
     : bytes > 1024
       ? Math.ceil(bytes / 1024) + " KB"
       : bytes + " B";
-const node = (tag, value, cls = "") => {
+const node = <K extends keyof HTMLElementTagNameMap,>(tag: K, value: string | number, cls = "") => {
   const el = document.createElement(tag);
-  el.textContent = value;
+  el.textContent = String(value);
   el.className = cls;
   return el;
 };
-let files = new Map(),
-  active,
-  generatedPath,
-  workspace,
-  built,
+let files: Tree = new Map(),
+  active = "",
+  generatedPath: string | null,
+  workspace: string,
+  built: Build | null = null,
   revision = 0,
   job = 0,
-  runner,
+  runner: Worker | undefined,
   pending = false,
   loading = 0,
-  saveJob;
-const database = new Promise((resolve, reject) => {
+  saveJob: number | undefined;
+const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open("pside-sources", 1);
   request.onupgradeneeded = () => request.result.createObjectStore("projects");
   request.onerror = () => reject(request.error);
   request.onsuccess = () => resolve(request.result);
 });
-async function stored(key, value) {
+async function stored<T=unknown>(key: string, value?: unknown): Promise<T> {
   const db = await database;
   return new Promise((resolve, reject) => {
     const t = db.transaction("projects", value ? "readwrite" : "readonly");
@@ -96,18 +143,18 @@ async function stored(key, value) {
     t.onabort = () => reject(t.error);
   });
 }
-let repo, fileGeneration, savedRevision = -1;
-const generationKey = key => "file-generation/" + key;
+let repo: Repo|null = null, fileGeneration: string|undefined, savedRevision = -1;
+const generationKey = (key: string) => "file-generation/" + key;
 // Capture the checkout, its ref and its optimistic write token together.
-async function readProject(key, migrate = true) {
+async function readProject(key: string, migrate = true): Promise<Stored> {
   const db = await database.catch(() => null);
   if (!db) return {};
-  return new Promise((resolve,reject)=>{
+  return new Promise<Stored>((resolve,reject)=>{
     const transaction = db.transaction("projects", migrate ? "readwrite" : "readonly");
     const store = transaction.objectStore("projects");
     const copy = store.get(key), version = store.get(generationKey(key));
-    let history;
-    readRepo(store, repoKey(key), value => { history = value; });
+    let history: Repo|undefined;
+    readRepo(store, repoKey(key), (value: Repo) => { history = value; });
     transaction.oncomplete = () => resolve({files:copy.result,repo:history,version:version.result});
     // Even a device too full to migrate must be able to open the old
     // checkout and export it. Never silently replace a failed read.
@@ -119,16 +166,16 @@ async function readProject(key, migrate = true) {
 // The origin already identifies the network. This prevents accidental display
 // across accounts, not direct disk access by the browser profile's owner.
 const privatePrefix = "user-gh:";
-const ownerOf = key => key?.startsWith(privatePrefix) ? key.split(":")[1] : null;
-const listKey = owner => owner ? "github-projects/" + owner : "names";
-const lastKey = owner => owner ? "recent-project/" + owner : "lastProject";
+const ownerOf = (key: string) => key?.startsWith(privatePrefix) ? key.split(":")[1] : null;
+const listKey = (owner: string|null|undefined) => owner ? "github-projects/" + owner : "names";
+const lastKey = (owner: string|null|undefined) => owner ? "recent-project/" + owner : "lastProject";
 const currentOwner = () => github.vault()?.localUser() || null;
-function checkOwner(key) {
+function checkOwner(key: string) {
   if (ownerOf(key) && ownerOf(key) !== currentOwner())
     throw Error("Sign in to the Home account that cloned this project.");
 }
-const repoKey = (key) => "git/" + key;
-const branch = (dirty) => {
+const repoKey = (key: string) => "git/" + key;
+const branch = (dirty: boolean) => {
   $("branch").textContent = repo
     ? repo.branch+" · " + repo.head.slice(0, 8) + (dirty ? " · modified" : "")
     : "Git · Commit changes";
@@ -143,10 +190,10 @@ async function refreshBranch() {
 // The active head can stay the same through a checkout or fetch. Compare the
 // repository generation as well before updating objects, refs and working files.
 // A second tab can never silently replace this project's commit history.
-async function saveCommit(key, next, previous, copy, sync, opening) {
+async function saveCommit(key: string, next: Repo, previous: Repo | null | undefined, copy: Tree, sync?: Sync, opening?: Opening) {
   const db = await database;
   const editing = workspace === key, write = crypto.randomUUID(), currentRevision = revision;
-  return new Promise((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("projects", "readwrite"),
       store = tx.objectStore("projects");
     const stamp = store.get(generationKey(key)),
@@ -161,15 +208,15 @@ async function saveCommit(key, next, previous, copy, sync, opening) {
           (editing && (workspace !== key || currentRevision !== revision)) ||
           !sameRepo(prior.result,previous) || (sync && (
         sync.signal.aborted || revision !== sync.revision || workspace !== key ||
-        (sync.before && remote.result?.version !== sync.before.version) ||
-        !sameContents(working.result,sync.files)
+        (sync.before && remote?.result?.version !== sync.before.version) ||
+        !sameContents(working?.result,sync.files)
       ))) {
         stale = true;
         tx.abort();
         return;
       }
       // A new GitHub checkout, its history and its name become visible together.
-      if (opening) store.put({ ...names.result, [key]: opening.name }, listKey(opening.owner));
+      if (opening) store.put({ ...names?.result, [key]: opening.name }, listKey(opening.owner));
       store.put(write, generationKey(key));
       store.put(copy, key);
       if (sync?.after) store.put(sync.after, remoteKey(key, sync.after.localBranch));
@@ -193,7 +240,7 @@ async function saveCommit(key, next, previous, copy, sync, opening) {
       );
   });
 }
-function sameContents(map, snapshot) {
+function sameContents(map: unknown, snapshot: Tree) {
   if (!(map instanceof Map) || map.size !== snapshot.size) return false;
   for (const [name,data] of snapshot) {
     const other=map.get(name);
@@ -202,13 +249,13 @@ function sameContents(map, snapshot) {
   return true;
 }
 // Existing browser projects used a single snapshot on main.
-const remoteKey = (id, branch = "main") =>
+const remoteKey = (id: string, branch = "main") =>
   branch === "main" ? "github/" + id : "github-branch/" + id + "/" + branch;
 // A fetch in another tab must never redirect an already reviewed push.
-async function rememberRemote(key, before, next) {
+async function rememberRemote(key: string, before: Remote|undefined, next?: Remote) {
   const ref=remoteKey(key, (before || next)?.localBranch);
   const db = await database;
-  return new Promise((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("projects", "readwrite"),
       store = tx.objectStore("projects"),
       request = store.get(ref);
@@ -221,7 +268,7 @@ async function rememberRemote(key, before, next) {
     tx.onabort = () => reject(tx.error || Error("GitHub link changed in another tab. Reopen Git history."));
   });
 }
-async function addWorkspace(name, copy, imported, signal, owner) {
+async function addWorkspace(name: string, copy: Tree, imported?: Imported, signal?: AbortSignal, owner?: string|null) {
   const id = (owner ? privatePrefix + owner + ":" : "user-") + crypto.randomUUID();
   const opening = imported?.gitRepo && {name, signal, owner};
   checkOwner(id);
@@ -229,7 +276,7 @@ async function addWorkspace(name, copy, imported, signal, owner) {
     await saveCommit(id, imported.gitRepo, undefined, copy, undefined, opening);
     if(imported.link)await rememberRemote(id, undefined, imported.link);
   } else await stored(id, copy);
-  if (!opening) await stored("names", { ...(await stored("names")), [id]: name });
+  if (!opening) await stored("names", { ...(await stored<Record<string,string>>("names")), [id]: name });
   signal?.throwIfAborted();
   checkOwner(id);
   if (![...select.options].some(o => o.value === id)) select.add(new Option(name, id));
@@ -245,7 +292,7 @@ $("starter-type").onchange = () => {
         : "React with a freestanding C++20 Wasm module. Use Tickets for a C++23 Psibase service with Boost.";
 };
 $("new-project").onclick = () => {
-  $("starter-type").onchange();
+  $("starter-type").dispatchEvent(new Event("change"));
   $("app-name").value = "";
   $("new-error").textContent = "";
   $("starter").showModal();
@@ -253,7 +300,7 @@ $("new-project").onclick = () => {
 $("create").onsubmit = async (e) => {
   e.preventDefault();
   const account = $("app-name").value.trim();
-  const btn = $("create").querySelector("button");
+  const btn = $("create").querySelector("button")!;
   btn.disabled = true;
   try {
     const project = await createProject(account, $("starter-type").value);
@@ -261,14 +308,14 @@ $("create").onsubmit = async (e) => {
     $("starter").close();
     run(false);
   } catch (err) {
-    $("new-error").textContent = err.message;
+    $("new-error").textContent = messageOf(err);
   } finally {
     btn.disabled = false;
   }
 };
-for (const el of document.querySelectorAll("button.dismiss"))
-  el.onclick = () => el.closest("dialog").close();
-const gitStatus = (s) => {
+for (const el of document.querySelectorAll<HTMLButtonElement>("button.dismiss"))
+  el.onclick = () => el.closest("dialog")?.close();
+const gitStatus = (s: string) => {
   $("git-status").textContent = s;
 };
 function drawHistory() {
@@ -307,11 +354,12 @@ function drawHistory() {
       )
         return;
       try {
+        if(!local.repo)throw Error("Open a repository first.");
         const restored = await checkout(local.repo, h.oid);
         await persistGit(local, local.repo, restored, new AbortController().signal);
         $("repository").close();
       } catch (err) {
-        gitStatus(err.message);
+        gitStatus(messageOf(err));
       }
     };
     row.dataset.oid=h.oid;
@@ -323,12 +371,12 @@ function drawHistory() {
   }
 }
 const currentGit=()=>({key:workspace,files,repo,revision});
-async function checkLocal(local,signal){
+async function checkLocal(local: Local,signal: AbortSignal){
  signal.throwIfAborted();
  if(!sameRepo(await stored(repoKey(local.key)),local.repo)||workspace!==local.key||repo!==local.repo||revision!==local.revision)throw Error("The repository changed. Reopen Git history.");
  signal.throwIfAborted();
 }
-async function persistGit(local,next,copy,signal){
+async function persistGit(local: Local,next: Repo,copy: Tree,signal: AbortSignal){
   await checkLocal(local,signal);
   if(saveJob)await save();
   await checkLocal(local,signal);
@@ -351,27 +399,27 @@ const github = attachGitHub({
   checkLocal,
   persistGit,
   nameBranch:branchPanel.nameRemote,
-  finishGit:(message,target)=>{
+  finishGit:(message: string,target?: RemoteTarget)=>{
     github.reset();
     $("author").value = repo?.userAuthor || "PsiDE User";
     drawHistory();
     if(target){
       const item=Array.from($("git-base").options).find(o=>o.dataset.label===target.repo+" / "+target.branch);
-      if(item){item.selected=true;$("git-base").onchange();}
+      if(item){item.selected=true;$("git-base").dispatchEvent(new Event("change"));}
     }
     gitStatus(message);
     say(message);
   },
-  read: (key, branch) => stored(remoteKey(key, branch)),
-  localHead: async (key) => (await stored(repoKey(key)))?.head,
+  read: (key: string, branch: string) => stored(remoteKey(key, branch)),
+  localHead: async (key: string) => (await stored<Repo>(repoKey(key)))?.head,
   remember: rememberRemote,
-  create: (name, copy, imported) => addWorkspace(name, copy, imported, undefined, currentOwner()),
-  async update(local, next, copy, sync) {
+  create: (name: string, copy: Tree, imported: Imported) => addWorkspace(name, copy, imported, undefined, currentOwner()),
+  async update(local: Local, next: Repo, copy: Tree, sync: Sync) {
     clearTimeout(saveJob);
     await saveCommit(local.key, next, local.repo, copy, sync);
     if (workspace===local.key && revision===local.revision) {
       await activate(local.key, copy, false, next);
-      say("GitHub  Updated to " + sync.after.head);
+      say("GitHub  Updated to " + sync.after?.head);
     }
   },
 });
@@ -401,7 +449,7 @@ $("pin").onclick = async () => {
     drawHistory();
     gitStatus("Added pside.lock. Commit it, then build.");
   } catch (err) {
-    gitStatus(err.message);
+    gitStatus(messageOf(err));
   }
 };
 $("commit").onsubmit = async (e) => {
@@ -419,7 +467,7 @@ $("commit").onsubmit = async (e) => {
       $("message").value,
       $("author").value,
       undefined,
-      await signingOptions(projectName()),
+      await signingOptions(),
     );
     if (at !== revision || key !== workspace)
       throw Error("The project changed. Review the source and try again.");
@@ -434,24 +482,25 @@ $("commit").onsubmit = async (e) => {
     gitStatus("Committed " + repo.head);
     say("Git  " + repo.head);
   } catch (err) {
-    gitStatus(err.message);
+    gitStatus(messageOf(err));
   } finally {
     btn.disabled = false;
   }
 };
 $("bundle").onclick = async () => {
   try {
+    if (!repo) throw Error("Commit a version first.");
     downloadBlob(
       new Blob([await bundle(repo)], { type: "application/octet-stream" }),
       projectName() + ".bundle",
     );
   } catch (err) {
-    gitStatus(err.message);
+    gitStatus(messageOf(err));
   }
 };
 $("receipt").onclick = async () => {
   try {
-    if (!built?.sdk || built.tree !== repo.tree)
+    if (!repo || !built?.sdk || built.tree !== repo.tree)
       throw Error("Commit changes and build the locked project first.");
     const obj = await record(
       new Map(files),
@@ -465,7 +514,7 @@ $("receipt").onclick = async () => {
       built.account + ".pside.json",
     );
   } catch (err) {
-    gitStatus(err.message);
+    gitStatus(messageOf(err));
   }
 };
 function save() {
@@ -477,7 +526,7 @@ function save() {
   const copy = new Map(files), write=crypto.randomUUID();
   $("saved").textContent = "Saving…";
   // A delayed editor save must not undo a branch switch in another tab.
-  return database.then(db=>new Promise((resolve,reject)=>{
+  return database.then(db=>new Promise<void>((resolve,reject)=>{
     const tx=db.transaction("projects","readwrite"),store=tx.objectStore("projects"),r=store.get(generationKey(key));
     r.onsuccess=()=>{
       if (r.result!==fileGeneration || workspace!==key) return tx.abort();
@@ -496,7 +545,7 @@ function save() {
     })
     .catch((error) => {
       $("saved").textContent = "Could not save · download source";
-      say(error.message + " Download Source to keep your edits before reloading.");
+      say(messageOf(error) + " Download Source to keep your edits before reloading.");
       return false;
     });
 }
@@ -505,25 +554,25 @@ function schedule() {
   $("saved").textContent = "Editing";
   saveJob = setTimeout(save, 450);
 }
-function pane(value) {
+function pane(value: string) {
   main.dataset.pane = value;
   document
-    .querySelectorAll("[data-pane]:is(button)")
+    .querySelectorAll<HTMLButtonElement>("[data-pane]:is(button)")
     .forEach((el) => el.classList.toggle("current", el.dataset.pane === value));
 }
 $("mobile").onclick = (e) => {
-  if (e.target.dataset.pane) pane(e.target.dataset.pane);
+  if (e.target instanceof HTMLElement && e.target.dataset.pane) pane(e.target.dataset.pane);
 };
 pane("code");
 function projectName() {
   return select.selectedOptions[0]?.textContent || "project";
 }
-function status(label, mode = "") {
+function status(label: string, mode = "") {
   $("state").textContent = label;
   $("state").className = mode;
 }
 const lab = playground({ say });
-function box(title, info) {
+function box(title: string, info: string) {
   lab.pause();
   const d = node("div", "", "message");
   d.append(node("strong", title), node("div", info));
@@ -548,7 +597,7 @@ function invalidate() {
     box("Source changed", "Choose Build to preview your edits.");
   }
   status("Changed");
-  for (const key of ["export", "rerun"]) $(key).disabled = true;
+  for (const key of ["export", "rerun"] as const) $(key).disabled = true;
   $("deploy").disabled = !files.has("pside.json");
   $("stats").textContent = "Build to preview the current source.";
   if ($("frame").querySelector("iframe") || !$("sandbox-tools").hidden)
@@ -556,7 +605,7 @@ function invalidate() {
 }
 function paint() {
   const v = edit.value;
-  const html = (s) =>
+  const html = (s: string) =>
     s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   let pos = 0,
     output = "";
@@ -596,7 +645,7 @@ function paint() {
 function cursor() {
   if (!vimEditor) showCursor(edit.selectionStart);
 }
-function showCursor(offset) {
+function showCursor(offset: number) {
   const s = edit.value.slice(0, offset);
   const line = s.split("\n").length;
   debugPanel.cursor(line);
@@ -621,6 +670,7 @@ edit.oninput = () => {
     if (/(?:^|\/)(?:pside\.json|psibase\.json|Cargo\.toml)$/.test(active))
       tree();
     if (!vimEditor) paint();
+    intelligence.changed();
     schedule();
   }
 };
@@ -628,25 +678,25 @@ edit.onkeydown = (e) => {
   if (e.key === "Tab" && !edit.readOnly) {
     e.preventDefault();
     edit.setRangeText("  ", edit.selectionStart, edit.selectionEnd, "end");
-    edit.oninput();
+    edit.dispatchEvent(new Event("input"));
   }
 };
 // Vim is an editor preference. Plain editing still works with storage blocked
 // or when the optional module cannot be loaded by a hosted installation.
-let vimEditor,
+let vimEditor: ReturnType<typeof import("./vim.mjs").mount>|undefined,
   vimRevision = 0;
-async function readSetting(name, key) {
+async function readSetting(name: string, key: string) {
   try {
     const value = localStorage.getItem(name);
     if (value != null) return value;
   } catch {}
-  return stored(key).catch(() => null);
+  return stored<string>(key).catch(() => null);
 }
 let vimEnabled = (await readSetting("pside.vim", "settings/editor-keys")) === "on";
 const threads = $("build-threads");
 const savedThreads = await readSetting("pside.buildThreads", "settings/build-threads");
 threads.options[0].textContent = "Auto (" + threadLimit("auto") + ")";
-threads.value = /^[1-4]$/.test(savedThreads) ? savedThreads : "auto";
+threads.value = savedThreads && /^[1-4]$/.test(savedThreads) ? savedThreads : "auto";
 setBuildThreads(threads.value);
 threads.onchange = () => {
   setBuildThreads(threads.value);
@@ -656,7 +706,7 @@ async function openEditor(toggle = false) {
   const turn = ++vimRevision;
   const parent = $("vim-editor");
   const previous = vimEditor?.close();
-  vimEditor = null;
+  vimEditor = undefined;
   parent.hidden = true;
   if (toggle && previous) {
     edit.setSelectionRange(previous.offset, previous.offset);
@@ -666,6 +716,7 @@ async function openEditor(toggle = false) {
   $("vim").disabled = edit.readOnly;
   $("vim").setAttribute("aria-pressed", String(vimEnabled));
   paint();
+  intelligence.refresh();
   debugPanel.gutter();
   if (!vimEnabled || edit.readOnly) {
     if (toggle) edit.focus();
@@ -682,10 +733,10 @@ async function openEditor(toggle = false) {
       source: edit,
       save,
       run,
-      onChange(value) {
+      onChange(value: string) {
         if (turn !== vimRevision) return;
         edit.value = value;
-        edit.oninput();
+        edit.dispatchEvent(new Event("input"));
       },
       onCursor: showCursor,
       onLine: debugPanel.sourceClick,
@@ -702,13 +753,13 @@ async function openEditor(toggle = false) {
     parent.hidden = true;
     $("vim").setAttribute("aria-pressed", "false");
     vimEnabled = false;
-    say("Using the standard editor. Vim could not start. " + err.message);
+    say("Using the standard editor. Vim could not start. " + messageOf(err));
   }
 }
-function saveSetting(name, key, value) {
+function saveSetting(name: string, key: string, value: string|boolean) {
   let local = false;
   try {
-    localStorage.setItem(name, value);
+    localStorage.setItem(name, String(value));
     local = true;
   } catch {}
   stored(key, value)
@@ -722,7 +773,7 @@ function saveSetting(name, key, value) {
         : "Storage is unavailable. This choice lasts until you close the editor.";
     });
 }
-function setVim(on) {
+function setVim(on: boolean) {
   vimEnabled = on;
   $("binding").value = on ? "vim" : "standard";
   saveSetting("pside.vim", "settings/editor-keys", on ? "on" : "off");
@@ -737,7 +788,7 @@ $("binding").onchange = () => setVim($("binding").value === "vim");
 for (const [id, options] of [
   ["clean-build", { clean: true }],
   ["clear-cache", { clearCache: true }],
-]) {
+] as const) {
   $(id).onclick = () => {
     if (pending) {
       $("settings-status").textContent = "Finish or cancel the current build first.";
@@ -748,22 +799,22 @@ for (const [id, options] of [
   };
 }
 $("close-settings").onclick = () => $("editor-settings").close();
-const ext = (name) =>
-  name.split("/").pop().split(".").pop().replace(/^_/, "").toLowerCase();
-function language(path) {
+const ext = (name: string) =>
+  name.split("/").pop()!.split(".").pop()!.replace(/^_/, "").toLowerCase();
+function language(path: string) {
   const suffix = ext(path);
   if (suffix === "rs") return "Rust";
   if (suffix === "cpp") return "C++";
   if (suffix === "graphql") return "GQL";
   return suffix.slice(0, 5).toUpperCase();
 }
-let view;
+let view:string | null;
 try {
   view = localStorage.getItem("pside.view");
 } catch {}
-view ??= await stored("settings/view").catch(() => null);
+view ??= await stored<string>("settings/view").catch(() => null);
 if (view !== "files") view = "app";
-function chooseView(next) {
+function chooseView(next: string) {
   if (next === view) return;
   closeAccountApi();
   view = next;
@@ -788,7 +839,7 @@ $("implementation").onchange = () => {
     say(message + "  " + path);
   } catch (error) {
     tree();
-    say(error.message);
+    say(messageOf(error));
   }
 };
 function highlightFile(reveal = false) {
@@ -804,7 +855,7 @@ function highlightFile(reveal = false) {
     if (selected && reveal) {
       for (
         let p = b.parentElement;
-        p?.tagName === "DETAILS";
+        p instanceof HTMLDetailsElement;
         p = p.parentElement
       )
         p.open = true;
@@ -812,7 +863,7 @@ function highlightFile(reveal = false) {
     }
   }
 }
-let dependency,
+let dependency:string|null,
   catalog = { index: {}, clients: {} };
 const reference = $("account-api");
 function closeAccountApi() {
@@ -820,23 +871,23 @@ function closeAccountApi() {
   dependency = null;
   reference.hidden = true;
   reference.replaceChildren();
-  reference.parentElement.classList.remove("show-api");
+  reference.parentElement!.classList.remove("show-api");
   highlightFile();
 }
 function dependencyPicker() {
   const parts = projectInfo(files).parts;
-  const lookup = (name) =>
+  const lookup = (name: string) =>
     linkedAccounts(files, parts, catalog.index).find((d) => d.name === name);
   showDependencies({
     files,
     parts,
-    current: (snapshot) => snapshot === files,
+    current: (snapshot?: Tree) => snapshot === files,
     network: bridge.network,
     ...catalog,
-    inspect(name) {
+    inspect(name: string) {
       openApi(lookup(name) || { name, methods: [], sources: [] });
     },
-    changed(path, name) {
+    changed(path: string, name: string) {
       const row = lookup(name);
       invalidate();
       if (active === path || !row || !files.has(active) || active.startsWith("deps/")) openFile(path);
@@ -849,7 +900,7 @@ function dependencyPicker() {
     },
   });
 }
-function openApi(row, service) {
+function openApi(row: Dependency, service?: unknown) {
   if (generatedPath) openFile(active, false);
   dependency = row.name;
   showApi({
@@ -859,7 +910,7 @@ function openApi(row, service) {
       ? { index: { accounts: { [row.name]: service } }, clients: {}, own: true }
       : catalog),
     files,
-    changed(path) {
+    changed(path: string) {
       invalidate();
       if (active === path) {
         edit.value = text(files.get(path));
@@ -871,13 +922,13 @@ function openApi(row, service) {
         "Saved " + path + " in project source. Build to refresh the release.",
       );
     },
-    open(path, line) {
+    open(path: string, line: number) {
       openFile(path);
       if (Number.isInteger(line) && line > 0) {
         const at = edit.value
           .split("\n")
           .slice(0, line - 1)
-          .reduce((n, l) => n + l.length + 1, 0);
+          .reduce((n: number, l: string) => n + l.length + 1, 0);
         edit.setSelectionRange(at, at);
         edit.scrollTop =
           Math.max(0, line - 5) * parseFloat(getComputedStyle(edit).lineHeight);
@@ -889,13 +940,13 @@ function openApi(row, service) {
     filename: generatedPath || active,
   });
   reference.hidden = false;
-  reference.parentElement.classList.add("show-api");
+  reference.parentElement!.classList.add("show-api");
   highlightFile(true);
   pane("code");
 }
-function openFile(path, switchPane = true, generated = false, at = 0) {
+function openFile(path: string, switchPane = true, generated = false, at = 0) {
   closeAccountApi();
-  const data = (generated ? built.files : files).get(path);
+  const data = (generated ? built?.files : files)?.get(path);
   generatedPath = generated ? path : null;
   if (!generated) active = path;
   $("filename").textContent = path || "No file";
@@ -911,7 +962,7 @@ function openFile(path, switchPane = true, generated = false, at = 0) {
       : "Binary " +
         (generated ? "output" : "asset") +
         " · " +
-        size(data.length);
+        size(data?.length ?? 0);
   if (generated && !textFile(path)) {
     const header = edit.value;
     binaryDetails(path, data)
@@ -921,7 +972,7 @@ function openFile(path, switchPane = true, generated = false, at = 0) {
           paint();
         }
       })
-      .catch((error) => say(error.message));
+      .catch((error) => say(messageOf(error)));
   }
   $("rename").disabled = $("remove").disabled = !path || generated;
   edit.scrollTop = edit.scrollLeft = 0;
@@ -930,6 +981,23 @@ function openFile(path, switchPane = true, generated = false, at = 0) {
   highlightFile(true);
   if (switchPane) pane("code");
 }
+const intelligence = attachIntelliSense({
+  source: edit,
+  current: () => ({ files, path: generatedPath ? null : active, revision }),
+  vim: () => vimEditor,
+  reveal(path, offset) {
+    if (path !== active) openFile(path, true, false, offset);
+  },
+  replace(changes, offset) {
+    // The controller validates every span and the editor revision before
+    // applying a single local rename. Save through the normal project path.
+    for (const [path, value] of changes) files.set(path, new Uint8Array(value));
+    invalidate();
+    openFile(active, true, false, offset);
+    schedule();
+    say("Renamed symbol in " + changes.size + (changes.size === 1 ? " file." : " files."));
+  },
+});
 const debugPanel = attachDebugger({
   current: () => ({
     files,
@@ -942,7 +1010,7 @@ const debugPanel = attachDebugger({
   },
   say,
   vim: () => vimEditor,
-  reveal(path, line, column = 1) {
+  reveal(path: string, line: number, column = 1) {
     const content = text(files.get(path)).replace(/\r\n?/g, "\n");
     const lines = content.split("\n");
     if (!Number.isSafeInteger(line) || line < 1 || line > lines.length) return;
@@ -962,19 +1030,19 @@ const debugPanel = attachDebugger({
   },
 });
 const expanded = new Map();
-function folder(name, id, open, depth = 0, count) {
+function folder(name: string, id: string, open: boolean, depth = 0, count?: string|number) {
   const details = node("details", "");
   const key = JSON.stringify([workspace, view, id]);
   details.open = expanded.get(key) ?? open;
   details.ontoggle = () => expanded.set(key, details.open);
   const row = node("summary", "");
-  row.style.setProperty("--indent", depth);
+  row.style.setProperty("--indent", String(depth));
   row.append(node("span", name));
   if (count) row.append(node("span", count, "count"));
   details.append(row);
   return details;
 }
-function fileRow({ path, name, role, generated, target }, depth = 1) {
+function fileRow({ path, name, role, generated, target }: FileItem, depth = 1) {
   const b = node("button", "");
   b.dataset[generated ? "generated" : "path"] = path;
   b.title = [
@@ -991,7 +1059,7 @@ function fileRow({ path, name, role, generated, target }, depth = 1) {
   if (target) b.append(node("span", "✓", "role target"));
   else if (role === "Query service" || role === "Verifier")
     b.append(node("span", role.split(" ")[0], "role"));
-  b.style.setProperty("--indent", depth);
+  b.style.setProperty("--indent", String(depth));
   b.onclick = () => openFile(path, true, generated);
   return b;
 }
@@ -1016,9 +1084,9 @@ function tree(reveal = false) {
   const content = document.createDocumentFragment();
   if (view === "files") sourceTree(content);
   else {
-    const groups = applicationGroups(files, built?.files, info, catalog.index);
+    const groups: [string,(FileItem & Dependency)[]][] = applicationGroups(files, built?.files, info, catalog.index);
     // Keep linked accounts in sight with the services that call them.
-    const rank = ([name]) =>
+    const rank = ([name]: [string,unknown]) =>
       name === "Services" ? 0 : name === "Dependencies" ? 1 : 2;
     for (const [name, rows] of groups.sort((a, b) => rank(a) - rank(b))) {
       const group = folder(
@@ -1043,7 +1111,7 @@ function tree(reveal = false) {
         if (row.sources) {
           const dep = node("button", "", "account-row");
           dep.dataset.account = row.name;
-          dep.style.setProperty("--indent", 1);
+          dep.style.setProperty("--indent", "1");
           dep.title = [row.reason, "Required by " + row.sources.join(", ")]
             .filter(Boolean)
             .join("\n");
@@ -1061,7 +1129,7 @@ function tree(reveal = false) {
           ref.dataset.account = item.name;
           ref.title =
             "Explore and document @" + item.name + " from " + item.path;
-          ref.style.setProperty("--indent", 1);
+          ref.style.setProperty("--indent", "1");
           ref.append(
             node("span", "@" + item.name, "filename"),
             node("span", "API docs ›", "role"),
@@ -1070,16 +1138,16 @@ function tree(reveal = false) {
             try {
               const sources = info.parts
                 .filter(
-                  (i) =>
+                  (i: {account:string;role:string}) =>
                     i.account === item.name &&
                     ["service", "verify", "query"].includes(i.role),
                 )
-                .map((i) => i.source);
+                .map((i: {source:string}) => i.source);
               const service = await projectService(item);
               if (ref.isConnected)
                 openApi({ name: item.name, methods: [], sources }, service);
             } catch (e) {
-              say("Cannot read " + item.path + " · " + e.message);
+              say("Cannot read " + item.path + " · " + messageOf(e));
             }
           };
           group.append(ref);
@@ -1091,36 +1159,36 @@ function tree(reveal = false) {
   if (reveal) root.scrollTop = 0;
   highlightFile(reveal);
 }
-function sourceTree(root) {
-  const dirs = new Map([["", root]]);
-  const rank = (name) =>
+function sourceTree(root: DocumentFragment) {
+  const dirs = new Map<string,DocumentFragment|HTMLElement>([["", root]]);
+  const rank = (name: string) =>
     /^(src|ui)\//.test(name) ? 0 : name.includes("/") ? 1 : 2;
   for (const path of [...files.keys()].sort(
     (a, b) => rank(a) - rank(b) || a.localeCompare(b),
   )) {
     let parent = "";
     const parts = path.split("/");
-    const name = parts.pop();
+    const name = parts.pop()!;
     parts.forEach((part, i) => {
       const child = parent + part + "/";
       if (!dirs.has(child)) {
         const d = folder(part, child, rank(child) === 0 && i === 0, i);
-        dirs.get(parent).append(d);
+        dirs.get(parent)!.append(d);
         dirs.set(child, d);
       }
       parent = child;
     });
-    dirs.get(parent).append(fileRow({ path, name }, parts.length));
+    dirs.get(parent)!.append(fileRow({ path, name }, parts.length));
   }
 }
-function change(action) {
+function change(action: string) {
   if ((!active || generatedPath) && action !== "add") return;
   try {
     let path;
     if (action === "delete") {
       if (!confirm("Remove " + active + " from this local project?")) return;
       files.delete(active);
-      path = files.keys().next().value;
+      path = files.keys().next().value ?? "";
     } else {
       path = prompt(
         action === "add" ? "New text file" : "Rename file",
@@ -1133,7 +1201,7 @@ function change(action) {
       if (!path || path === active) return;
       safePath(path);
       if (files.has(path)) throw Error("A file with that name already exists.");
-      files.set(path, action === "add" ? encode("") : files.get(active));
+      files.set(path, action === "add" ? encode("") : files.get(active)!);
       if (action === "rename") files.delete(active);
     }
     invalidate();
@@ -1142,7 +1210,7 @@ function change(action) {
     openFile(path);
     save();
   } catch (e) {
-    alert(e.message);
+    alert(messageOf(e));
   }
 }
 $("add").onclick = () => change("add");
@@ -1150,32 +1218,32 @@ $("rename").onclick = () => change("rename");
 $("remove").onclick = () => change("delete");
 function cancel() {
   if (runner) runner.terminate();
-  runner = null;
+  runner = undefined;
   pending = false;
   ++job;
   $("deploy").disabled = !files.has("pside.json");
   $("build").disabled = false;
 }
-let pendingPreviewCheck, stopSelfPreview;
+let pendingPreviewCheck:(()=>void)|null, stopSelfPreview:(()=>void)|null;
 function stopCheck() {
   stopSelfPreview?.();
   stopSelfPreview = null;
   if (pendingPreviewCheck) pendingPreviewCheck();
   pendingPreviewCheck = null;
 }
-const testInput = (name) =>
+const testInput = (name: string) =>
   files.get("tests/" + name) ?? files.get("test/" + name);
-function checkScript(frame) {
+function checkScript(frame: HTMLIFrameElement) {
   const key = crypto.randomUUID(),
     steps = decodeChecks(testInput("ui.json"));
-  const finish = (ok, msg) => {
+  const finish = (ok: boolean, msg: string) => {
     stopCheck();
     $("ui-test").disabled = false;
     $("stats").textContent = "UI test · " + msg;
     $("stats").style.color = ok ? "var(--accent)" : "#ff9989";
     say("UI test  " + msg);
   };
-  const listen = (e) => {
+  const listen = (e: MessageEvent) => {
     if (
       e.source !== frame.contentWindow ||
       e.data?.key !== key ||
@@ -1214,13 +1282,13 @@ $("ui-test").onclick = () => {
   try {
     present(built, true);
   } catch (e) {
-    $("stats").textContent = e.message;
-    say(e.message);
+    $("stats").textContent = messageOf(e);
+    say(messageOf(e));
   }
 };
 const primaryScript = "tests/chain.json";
 const showChain = attachChainPanel({
-  current(selected) {
+  current(selected: string) {
     const paths = [...files.keys()]
       .filter((name) => /^tests?\/(?:[a-zA-Z0-9_-]+\.)?chain\.json$/.test(name))
       .sort();
@@ -1270,7 +1338,7 @@ const showChain = attachChainPanel({
 });
 const reviewPreview = attachAssistant({
   snapshot: () => ({files, active, key: workspace, name: projectName(), revision, repo, history: repo?.history?.slice(0,25).map(({oid,message})=>({oid,message}))}),
-  openCopy: async (name, copy, checked, gitRepo) => {
+  openCopy: async (name: string, copy: Tree, checked?: Build, gitRepo?: Repo) => {
     await addWorkspace(name, copy, gitRepo ? {gitRepo} : undefined);
     run(true,undefined,checked);
   }
@@ -1293,7 +1361,7 @@ $("copy-prompt").onclick = async () => {
       "Prompt selected. Use your usual Copy command.";
   }
 };
-async function labProject(input) {
+async function labProject(input: string|null) {
   const recipe = examples.find((p) => p.folder === "oneseat");
   const project = await fetchProject(recipe);
   if (input) {
@@ -1333,27 +1401,27 @@ for (const id of ["try-sample", "use-reply"])
     try {
       const input = id === "try-sample" ? null : $("lab-response").value.trim();
       if (input === "") throw Error("Paste the JSON reply first.");
-      for (const key of ["try-sample", "use-reply"]) $(key).disabled = true;
+      for (const key of ["try-sample", "use-reply"] as const) $(key).disabled = true;
       await labProject(input);
     } catch (e) {
-      $("lab-status").textContent = e.message;
+      $("lab-status").textContent = messageOf(e);
     } finally {
-      for (const key of ["try-sample", "use-reply"]) $(key).disabled = false;
+      for (const key of ["try-sample", "use-reply"] as const) $(key).disabled = false;
     }
   };
-async function fetchProject(item) {
+async function fetchProject(item: Example|undefined): Promise<Tree> {
   if (!item) throw Error("Missing the project in the local examples catalog.");
   return new Map(
     await Promise.all(
-      item.files.map(async (name) => {
+      item.files.map(async (name: string) => {
         const r = await fetch("./examples/" + item.folder + "/" + name);
         if (!r.ok) throw Error("Missing " + name);
-        return [name, new Uint8Array(await r.arrayBuffer())];
+        return [name, new Uint8Array(await r.arrayBuffer())] as const;
       }),
     ),
   );
 }
-function present(result, test = false) {
+function present(result: Build, test = false) {
   stopCheck();
   const native =
     files.has("pside.json") &&
@@ -1376,15 +1444,15 @@ function present(result, test = false) {
   frame.title = "App preview";
   const recipe = files.has("pside.json") && JSON.parse(text(files.get("pside.json"))).selfHost?.app;
   if (recipe) {
-    const fail = message => { box("Preview unavailable", message); say("Preview  " + message); };
+    const fail = (message: string) => { box("Preview unavailable", message); say("Preview  " + message); };
     $("ui-test").hidden = true;
     $("stats").textContent = "Sandbox · in-memory demo only. No Home, Vault or network access. Use sample data.";
     $("frame").replaceChildren(homeShell({frame, account:result.account, name:result.account}));
     try { stopSelfPreview = selfPreview(frame, result, recipe, b64, fail, files); }
-    catch (error) { fail(error.message); }
+    catch (error) { fail(messageOf(error)); }
     return;
   }
-  const code = b64(result.preview ?? result.files.get("site/app.js")),
+  const code = b64(result.preview ?? result.files.get("site/app.js")!),
     css = b64(result.files.get("site/app.css") || new Uint8Array());
   const raw = text(result.files.get("site/index.html"));
   const policy =
@@ -1408,7 +1476,7 @@ function present(result, test = false) {
     }),
   );
 }
-function run(show = true, ready, checked, options = {}) {
+function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
   if (show) debugPanel.close();
   stopCheck();
   $("ui-test").hidden = true;
@@ -1430,7 +1498,7 @@ function run(show = true, ready, checked, options = {}) {
       ? "Preparing the local compiler and SDK…"
       : "Preparing the app locally in a browser worker.",
   );
-  const building = $("frame").querySelector(".message");
+  const building = $("frame").querySelector(".message")!;
   if (native) {
     const progress = node("div", "", "compiling");
     progress.setAttribute("role", "status");
@@ -1447,7 +1515,7 @@ function run(show = true, ready, checked, options = {}) {
     };
     building.append(progress, stop);
   }
-  const failed = (e) => {
+  const failed = (e: string) => {
     cancel();
     status("Build failed", "error");
     say(e);
@@ -1464,7 +1532,7 @@ function run(show = true, ready, checked, options = {}) {
   runner.onmessage = ({ data }) => {
     if (seq !== data.seq) return;
     if (data.line) {
-      if (native) building.querySelector(".compiling").textContent = data.line;
+      if (native) building.querySelector(".compiling")!.textContent = data.line;
       return say(data.line);
     }
     pending = false;
@@ -1477,6 +1545,7 @@ function run(show = true, ready, checked, options = {}) {
     }
     if (data.error) return failed(data.error);
     const r = (built = data.result);
+    intelligence.built(r.files);
     tree();
     status("Passed", "ok");
     say(
@@ -1487,7 +1556,7 @@ function run(show = true, ready, checked, options = {}) {
         " · " +
         r.hash.slice(0, 12),
     );
-    for (const key of ["deploy", "export", "rerun"]) $(key).disabled = false;
+    for (const key of ["deploy", "export", "rerun"] as const) $(key).disabled = false;
     $("stats").textContent =
       "@" +
       r.account +
@@ -1504,7 +1573,7 @@ function run(show = true, ready, checked, options = {}) {
     if (show) pane("preview");
     ready?.();
   };
-  if(checked)runner.onmessage({data:{seq,result:checked}});
+  if(checked)runner.dispatchEvent(new MessageEvent("message",{data:{seq,result:checked}}));
   else runner.postMessage({ seq, files, ...options, buildThreads: buildThreads() });
 }
 $("build").onclick = () => run();
@@ -1512,11 +1581,11 @@ $("rerun").onclick = () => built && present(built);
 $("clear").onclick = () => {
   $("log").textContent = "";
 };
-async function activate(key, sourceFiles, reset = false, updatedRepo, deferBuild = false) {
+async function activate(key: string, sourceFiles?: Tree, reset = false, updatedRepo?: Repo, deferBuild = false) {
   checkOwner(key);
   const turn = ++loading;
-  $("dependencies")?.close();
-  document.querySelector(".api-writer")?.close();
+  document.querySelector<HTMLDialogElement>("dialog#dependencies")?.close();
+  document.querySelector<HTMLDialogElement>(".api-writer")?.close();
 
   cancel();
   clearTimeout(saveJob);
@@ -1539,8 +1608,8 @@ async function activate(key, sourceFiles, reset = false, updatedRepo, deferBuild
   cancel();
   lab.end();
   repo = gitRepo ? normalizeRepo(gitRepo):null;
-  $("dependencies")?.close();
-  document.querySelector(".api-writer")?.close();
+  document.querySelector<HTMLDialogElement>("dialog#dependencies")?.close();
+  document.querySelector<HTMLDialogElement>(".api-writer")?.close();
 
   workspace = key;
   fileGeneration = state.version;
@@ -1582,7 +1651,7 @@ const openGitHub = attachGitHubOpen({
   connection: github.vault,
   folder: () => $("directory").click(),
   report: say,
-  async create(name, copy, imported, signal) {
+  async create(name: string, copy: Tree, imported: Imported, signal: AbortSignal) {
     const owner = currentOwner();
     if (!owner) throw Error("Sign in to Home to open this GitHub project.");
     const before = currentGit();
@@ -1598,7 +1667,7 @@ $("gh-open-project").onclick = () => {
 };
 $("directory").onchange = async (e) => {
   try {
-    const list = [...e.target.files],
+    const list = [...($("directory").files ?? [])],
       copy = new Map();
     const folder = list[0]?.webkitRelativePath.split("/")[0];
     if (!folder) return;
@@ -1608,7 +1677,7 @@ $("directory").onchange = async (e) => {
         path
           .split("/")
           .some(
-            (s) => s.startsWith(".") || s === "node_modules" || s === "target",
+            (s: string) => s.startsWith(".") || s === "node_modules" || s === "target",
           )
       )
         continue;
@@ -1622,15 +1691,15 @@ $("directory").onchange = async (e) => {
       throw Error("Pick a folder containing pside.json.");
     await addWorkspace(folder, copy);
   } catch (err) {
-    alert(err.message);
+    alert(messageOf(err));
   } finally {
-    e.target.value = "";
+    $("directory").value = "";
   }
 };
-async function download(data, name) {
+async function download(data: Tree, name: string) {
   const zip = new JSZip();
   for (const k of [...data.keys()].sort())
-    zip.file(safePath(k), data.get(k), {
+    zip.file(safePath(k), data.get(k)!, {
       date: new Date("2000-01-01T00:00:00Z"),
       createFolders: false,
       unixPermissions: 0o100644,
@@ -1644,7 +1713,7 @@ async function download(data, name) {
     name + ".zip",
   );
 }
-function downloadBlob(blob, name) {
+function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const anchor = node("a", "");
   anchor.href = url;
@@ -1671,8 +1740,8 @@ document.onkeydown = (e) => {
 window.addEventListener("pagehide", () => {
   if (saveJob) save();
 });
-let updateDeployment;
-let libraryReady = false, accountLoad = 0, locking = false, accountLock;
+let updateDeployment:ReturnType<typeof deployment>;
+let libraryReady = false, accountLoad = 0, locking = false, accountLock:HTMLParagraphElement|undefined;
 async function updateAccountProjects() {
   const owner = currentOwner();
   const turn = ++accountLoad;
@@ -1685,7 +1754,7 @@ async function updateAccountProjects() {
     ++loading;
     cancel();
     lab.end();
-    for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
+    for (const modal of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) modal.close();
     // Also discard open diffs, output, agent context and preview workers.
     // Keep an unsaved draft in memory if storage is full or a tab conflicts.
     document.title = "PsiDE";
@@ -1703,7 +1772,7 @@ async function updateAccountProjects() {
     return;
   }
   if (!owner || locking) return;
-  const entries = await stored(listKey(owner)).catch(() => null);
+  const entries = await stored<Record<string,string>>(listKey(owner)).catch(() => null);
   if (turn !== accountLoad || currentOwner() !== owner) return;
   const existing = new Set([...select.options].map(o => o.value));
   for (const [key, name] of Object.entries(entries || {})) {
@@ -1739,13 +1808,13 @@ updateDeployment = deployment({
   size,
   say,
   current: () => built,
-  commit: (r) => (repo && repo.tree === r.tree && r.sdk ? repo.head : null),
+  commit: (r: Build) => (repo && repo.tree === r.tree && r.sdk ? repo.head : null),
   preferred: () => stored("deployment/" + workspace).catch(() => null),
-  remember: (account) =>
+  remember: (account: string) =>
     stored("deployment/" + workspace, account).catch(() =>
       say("The deployment account could not be saved locally."),
     ),
-  rebuild(ready, account) {
+  rebuild(ready: ()=>void, account: string) {
     if (account) {
       const changed = rebindProject(files, built, account);
       invalidate();
@@ -1764,7 +1833,7 @@ updateDeployment = deployment({
     if (path) openFile(path);
   },
 });
-const examples = await fetch("./examples/index.json").then((r) => r.json());
+const examples: Example[] = await fetch("./examples/index.json").then((r) => r.json());
 for (const e of examples) select.add(new Option(e.name, e.folder));
 for (const [key, name] of Object.entries(
   (await stored("names").catch(() => null)) || {},
@@ -1772,8 +1841,8 @@ for (const [key, name] of Object.entries(
   if (!ownerOf(key)) select.add(new Option(name, key));
 libraryReady = true;
 await updateAccountProjects();
-const recent = await stored(lastKey(currentOwner())).catch(() => null)
-  ?? await stored("lastProject").catch(() => null);
+const recent = await stored<string>(lastKey(currentOwner())).catch(() => null)
+  ?? await stored<string>("lastProject").catch(() => null);
 if (
   recent?.startsWith("user-") &&
   [...select.options].some((o) => o.value === recent)

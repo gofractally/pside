@@ -12,16 +12,55 @@ import {
 } from "./git.mjs";
 import { integrate } from "./git-integrate.mjs";
 
-const $ = (id) => document.getElementById(id);
-const short = (id) => id.slice(0, 9);
-const make = (tag, text, cls) => {
+import type { Bytes, Repository, Revision, Tree } from "./git.mjs";
+type Repo = Repository & {tracking?: Map<string, {repo: string; branch: string; head: string}>};
+interface Local {key: string; revision: number; repo?: Repo | null; files: Tree}
+type Ready = Local & {repo: Repo};
+interface Update {repo: Repo; files: Tree; summary: string}
+interface Panel {
+  current(): Local;
+  persist(local: Local, next: Repo, files: Tree, signal: AbortSignal): Promise<unknown>;
+  status(message: string): void;
+}
+interface Conflict {
+  path: string; key: string;
+  base: Bytes | null; ours: Bytes | null; theirs: Bytes | null;
+  oursMode: string | null; theirsMode: string | null;
+}
+type Resolution = Map<string, Bytes | null>;
+interface Name {name: string; oid: string}
+type Answer = boolean | Resolution | Name | undefined;
+interface Prompt {
+  title: string;
+  description: string;
+  action: string;
+  signal?: AbortSignal;
+  name?: boolean;
+  options?: HTMLOptionElement[] | null;
+  conflicts?: Conflict[];
+  validate?: (name: string, oid: string) => Name | boolean;
+}
+type Controls = Record<"git-start" | "git-ref" | "git-base" | "git-path", HTMLSelectElement> &
+  Record<"git-operation" | "repository" | "git-diff", HTMLDialogElement> &
+  Record<"git-name" | "author", HTMLInputElement> &
+  Record<"git-merge" | "git-rebase" | "git-remote", HTMLButtonElement> &
+  {"git-op-form": HTMLFormElement};
+function $<K extends keyof Controls>(id: K): Controls[K];
+function $(id: string): HTMLElement;
+function $(id: string) {
+  const el = document.getElementById(id);
+  if (!el) throw Error("Missing Git control " + id);
+  return el;
+}
+const short = (id: string) => id.slice(0, 9);
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string | null, cls?: string) => {
   const n = document.createElement(tag);
   if (text != null) n.textContent = text;
   if (cls) n.className = cls;
   return n;
 };
 const bytes = new TextEncoder();
-const plain = (data) => {
+const plain = (data?: Bytes | null) => {
   if (!data) return null;
   if (data.length > 1024 * 1024 || data.includes(0)) return undefined;
   try {
@@ -32,7 +71,7 @@ const plain = (data) => {
     return undefined;
   }
 };
-function conflictChoice(conflict, index) {
+function conflictChoice(conflict: Conflict, index: number) {
   const box = make("section", null, "resolve-file");
   const heading = make("strong", conflict.path);
   const choices = make("div", null, "resolve-sides");
@@ -41,7 +80,7 @@ function conflictChoice(conflict, index) {
   const sides = [
     ["Current branch", "ours"],
     ["Other branch", "theirs"],
-  ];
+  ] as const;
   const texts = sides.map(([, key]) => plain(conflict[key]));
   const editable =
     texts.every((t) => t !== undefined) &&
@@ -49,13 +88,13 @@ function conflictChoice(conflict, index) {
       !conflict.ours ||
       !conflict.theirs ||
       conflict.oursMode === conflict.theirsMode);
-  const radios = [];
+  const radios: HTMLInputElement[] = [];
   const result = make("textarea");
   result.hidden = true;
   result.setAttribute("aria-label", "Result for " + conflict.path);
   result.spellcheck = false;
   result.value = texts[0] ?? texts[1] ?? "";
-  function option(label, value) {
+  function option(label: string, value: "ours" | "theirs" | "edit") {
     const choice = make("label"),
       input = make("input");
     input.type = "radio";
@@ -74,7 +113,7 @@ function conflictChoice(conflict, index) {
       text = texts[i];
     const pane = make("div");
     pane.append(
-      make("b", label + (blob ? " · " + conflict[key + "Mode"] : "")),
+      make("b", label + (blob ? " · " + conflict[key === "ours" ? "oursMode" : "theirsMode"] : "")),
       make(
         "pre",
         blob == null
@@ -100,9 +139,9 @@ function conflictChoice(conflict, index) {
   box.append(selected, result);
   return {
     box,
-    read() {
+    read(): [string, Bytes | null] {
       const chosen = radios.find((r) => r.checked)?.value;
-      if (!chosen) {
+      if (chosen !== "ours" && chosen !== "theirs" && chosen !== "edit") {
         box.scrollIntoView({ block: "nearest" });
         throw Error("Choose a result for " + conflict.path);
       }
@@ -115,6 +154,9 @@ function conflictChoice(conflict, index) {
     },
   };
 }
+function ask(opts: Prompt & {validate: (name: string, oid: string) => Name}): Promise<Name | undefined>;
+function ask(opts: Prompt & {conflicts: Conflict[]}): Promise<Resolution | undefined>;
+function ask(opts: Prompt): Promise<boolean | undefined>;
 function ask({
   title,
   description,
@@ -124,7 +166,7 @@ function ask({
   options,
   conflicts = [],
   validate = () => true,
-}) {
+}: Prompt): Promise<Answer> {
   const dlg = $("git-operation"),
     form = $("git-op-form"),
     start = $("git-start");
@@ -143,8 +185,8 @@ function ask({
   dlg.classList.toggle("has-conflicts", !!choices.length);
   $("git-conflicts").replaceChildren(...choices.map((x) => x.box));
   $("git-conflicts").hidden = !choices.length;
-  return new Promise((resolve) => {
-    let answer;
+  return new Promise<Answer>((resolve) => {
+    let answer: Answer;
     const cancel = () => {
       answer = undefined;
       dlg.close();
@@ -159,7 +201,7 @@ function ask({
           : validate($("git-name").value.trim(), start.value);
         dlg.close();
       } catch (e) {
-        $("git-op-error").textContent = e.message;
+        $("git-op-error").textContent = e instanceof Error ? e.message : String(e);
       }
     };
     dlg.addEventListener(
@@ -182,7 +224,7 @@ function ask({
 }
 const dirtyMessage =
   "Commit your changes first. Your working files have been kept.";
-const refs = (repo) => [
+const refs = (repo: Repo): {oid: string; label: string; remote?: boolean}[] => [
   ...Array.from(repo.branches, ([label, oid]) => ({ label, oid })),
   ...Array.from(repo.tracking?.values() || [], (r) => ({
     label: r.repo + " / " + r.branch,
@@ -190,11 +232,12 @@ const refs = (repo) => [
     remote: true,
   })),
 ];
-function nameRequest(repo, signal, { selected, external }) {
-  const options = [];
+function nameRequest(repo: Repo | null | undefined, signal: AbortSignal, { selected, external }: {selected?: string; external?: string}) {
+  const options: HTMLOptionElement[] = [];
   if (!external) {
-    const seen = new Set();
-    const add = (id, text) => {
+    if (!repo) throw Error("Commit a project before creating a branch.");
+    const seen = new Set<string>();
+    const add = (id: string, text: string) => {
       if (seen.has(id)) return;
       options.push(
         new Option(text + " · " + short(id), id, false, id === selected),
@@ -229,11 +272,11 @@ function nameRequest(repo, signal, { selected, external }) {
   });
 }
 
-export function attachBranches({ current, persist, status }) {
-  let task;
+export function attachBranches({ current, persist, status }: Panel) {
+  let task: AbortController | undefined;
   const ref = $("git-ref"),
     base = $("git-base");
-  function distance(repo) {
+  function distance(repo: Repo) {
     if (!repo || !base.value) return;
     const own = ancestors(repo),
       other = ancestors(repo, base.value);
@@ -249,7 +292,7 @@ export function attachBranches({ current, persist, status }) {
       (!common ? " · no shared revision" : "");
     $("git-merge").disabled = $("git-rebase").disabled = other.size === common;
   }
-  function draw(repo) {
+  function draw(repo?: Repo | null) {
     $("git-changes").hidden =
       $("git-branches").hidden =
       $("git-log-label").hidden =
@@ -282,7 +325,7 @@ export function attachBranches({ current, persist, status }) {
       repo.branches.size +
       (repo.branches.size === 1 ? " branch" : " branches");
   }
-  async function run(action) {
+  async function run(action: (local: Ready, signal: AbortSignal) => Promise<Update | void>) {
     if (task) return;
     const local = current();
     if (!local.repo) return;
@@ -290,13 +333,13 @@ export function attachBranches({ current, persist, status }) {
     $("git-here").inert = true;
     $("git-remote").disabled = true;
     try {
-      const result = await action(local, controller.signal);
+      const result = await action({...local, repo: local.repo}, controller.signal);
       if (!result) return;
       controller.signal.throwIfAborted();
       await persist(local, result.repo, result.files, controller.signal);
       status(result.summary);
     } catch (e) {
-      if (!controller.signal.aborted) status(e.message);
+      if (!controller.signal.aborted) status(e instanceof Error ? e.message : String(e));
     } finally {
       $("git-here").inert = false;
       $("git-remote").disabled = false;
@@ -304,11 +347,11 @@ export function attachBranches({ current, persist, status }) {
     }
   }
   $("repository").addEventListener("close", () => task?.abort());
-  const clean = async (local) => {
+  const clean = async (local: Ready) => {
     if ((await workingTreeId(local.repo, local.files)) !== local.repo.tree)
       throw Error(dirtyMessage);
   };
-  const create = (selected) =>
+  const create = (selected?: string) =>
     run(async (local, signal) => {
       const { repo } = local;
       const result = await nameRequest(repo, signal, {
@@ -333,7 +376,7 @@ export function attachBranches({ current, persist, status }) {
   $("git-publish").onclick = () => $("git-remote").click();
   ref.onchange = () => {
     const name = ref.value;
-    ref.value = current().repo.branch;
+    ref.value = current().repo?.branch ?? "";
     run(async (local) => {
       await clean(local);
       const next = switchBranch(local.repo, name);
@@ -344,7 +387,7 @@ export function attachBranches({ current, persist, status }) {
       };
     });
   };
-  function combine(operation) {
+  function combine(operation: "merge" | "rebase") {
     return run(async (local, signal) => {
       const { repo } = local;
       const target = base.value,
@@ -357,7 +400,7 @@ export function attachBranches({ current, persist, status }) {
         label,
         author: $("author").value,
         epoch: Math.floor(Date.now() / 1000),
-        resolutions: new Map(),
+        resolutions: new Map<string, Bytes | null>(),
       };
       const merge = operation === "merge";
       const title = merge
@@ -365,8 +408,8 @@ export function attachBranches({ current, persist, status }) {
         : "Rebase " + repo.branch + " onto " + label;
       for (;;) {
         signal.throwIfAborted();
-        const result = await integrate(repo, opts);
-        if (result.conflicts?.length) {
+        const result: Update | {conflicts: Conflict[]; summary: string} = await integrate(repo, opts);
+        if ("conflicts" in result) {
           const choices = await ask({
             title: "Resolve " + operation + " conflicts",
             description: title + "\n" + result.summary,
@@ -402,7 +445,7 @@ export function attachBranches({ current, persist, status }) {
   }
   $("git-merge").onclick = () => combine("merge");
   $("git-rebase").onclick = () => combine("rebase");
-  async function diff(h, compare = false) {
+  async function diff(h?: Revision | null, compare = false) {
     const local = current(),
       { repo, files } = local;
     if (!repo) return;
@@ -413,12 +456,12 @@ export function attachBranches({ current, persist, status }) {
       view = $("git-patch"),
       more = $("git-more");
     try {
-      const left = from
+      const left: {files: Tree; modes: Map<string, string>} = from
         ? to
           ? await checkoutGit(repo, from)
           : { files: await checkout(repo), modes: new Map() }
         : { files: new Map(), modes: new Map() };
-      const right = to
+      const right: {files: Tree; modes: Map<string, string>} = to
         ? await checkoutGit(repo, to)
         : { files, modes: new Map() };
       if (current().repo !== repo || !$("repository").open || dlg.open) return;
@@ -507,7 +550,7 @@ export function attachBranches({ current, persist, status }) {
       );
       dlg.showModal();
     } catch (e) {
-      status(e.message);
+      status(e instanceof Error ? e.message : String(e));
     }
   }
   $("git-changes").onclick = () => diff();
@@ -516,9 +559,9 @@ export function attachBranches({ current, persist, status }) {
     draw,
     create,
     diff,
-    nameRemote: (repo, description, signal) =>
+    nameRemote: (repo: Repo | null | undefined, description: string, signal: AbortSignal) =>
       nameRequest(repo, signal, { external: description }),
-    confirmRestore: (oid) =>
+    confirmRestore: (oid: string) =>
       ask({
         title: "Restore " + short(oid) + "?",
         description:

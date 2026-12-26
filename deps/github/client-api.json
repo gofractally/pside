@@ -1,0 +1,283 @@
+{
+  "methods": [
+    {
+      "interface": "github",
+      "name": "status",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "access_revision",
+      "args": [],
+      "result": "String",
+      "description": "Stream an opaque revision of the initiating app's own grants. The revision is for cache invalidation only. Authorize operations separately."
+    },
+    {
+      "interface": "github",
+      "name": "authorize",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "write",
+          "type": "bool"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "authorize_identity",
+      "args": [],
+      "result": "String",
+      "description": "Ask once for the authenticated GitHub login and numeric user ID. Open /?request=<id> in @github. Only the initiating app may poll."
+    },
+    {
+      "interface": "github",
+      "name": "poll",
+      "args": [
+        {
+          "name": "id",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "release",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "execute",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "grant",
+          "type": "String"
+        },
+        {
+          "name": "job",
+          "type": "String"
+        },
+        {
+          "name": "operation",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "A JSON-encoded Operation, never a URL, arbitrary body or headers."
+    },
+    {
+      "interface": "github",
+      "name": "cancel",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "job",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "browse",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "operation",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "GitHub view only. Read a repository without any write operation."
+    },
+    {
+      "interface": "github",
+      "name": "profile",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "GitHub view only. Look up the current token owner on GitHub."
+    },
+    {
+      "interface": "github",
+      "name": "extend_profile",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "ticket",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "GitHub view only. Ask Vault to approve profile lookup on a saved token."
+    },
+    {
+      "interface": "github",
+      "name": "git_repo",
+      "args": [
+        {
+          "name": "request",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "GitHub view only. Create local Git clones with the user's permission."
+    },
+    {
+      "interface": "github",
+      "name": "live",
+      "args": [
+        {
+          "name": "query",
+          "type": "Vec<u8>"
+        }
+      ],
+      "result": "Live",
+      "description": "Owner-only live PQL over the local connection and grant catalog."
+    },
+    {
+      "interface": "github",
+      "name": "settings",
+      "args": [],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "request",
+      "args": [
+        {
+          "name": "id",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "decide",
+      "args": [
+        {
+          "name": "id",
+          "type": "String"
+        },
+        {
+          "name": "allow",
+          "type": "bool"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "connect",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "write",
+          "type": "bool"
+        },
+        {
+          "name": "ticket",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "disconnect",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "revoke",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "app",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "github",
+      "name": "branches",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "page",
+          "type": "u32"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    }
+  ],
+  "types": [
+    {
+      "name": "Live",
+      "signature": "{ block: u32, pending: bool, followed: bool, answer: Vec<u8> }"
+    }
+  ]
+}

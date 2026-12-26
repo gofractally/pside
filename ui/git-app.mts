@@ -1,9 +1,61 @@
+import type { ChangeEvent } from "react";
+import type { ClientPlugin } from "@psibase/common-lib";
+import type { Methods as IdeMethods } from "@psibase/pside";
+import type { Methods as GitMethods } from "@psibase/git";
+import type { Bytes, Repository, Tree, Sign } from "./git.mjs";
+import type { Call, Refs } from "./git-exchange.mjs";
+
+// The client plugin is the caller. These constraints keep its proxies in sync
+// with the locked Git schema without introducing another channel to Home.
+type Forward<Remote, Local extends Remote> = Local;
+type GitAPI = {
+  git_repo: Forward<GitMethods["repository"], IdeMethods["git_repo"]>;
+  git_key: Forward<GitMethods["public_key"], IdeMethods["git_key"]>;
+  git_sign: Forward<GitMethods["sign_commit"], IdeMethods["git_sign"]>;
+};
+type Method = keyof GitAPI;
+type Params<K extends Method> = keyof GitAPI[K]["args"] extends never
+  ? [args?: GitAPI[K]["args"]] : [args: GitAPI[K]["args"]];
+interface Project {
+  key: string;
+  revision: number;
+  files: Tree;
+  repo?: Repository | null;
+}
+type Reporter = (message: string) => void;
+interface Controls {
+  current(): Project;
+  persist(local: Project, repo: Repository, files: Tree, signal: AbortSignal): Promise<unknown>;
+  status: Reporter;
+  open(name: string, files: Tree, imported: {gitRepo: Repository}): Promise<unknown>;
+  reviewAction(signal: AbortSignal, question: string, detail: string, label: string): Promise<boolean>;
+}
+type Button = "git-send" | "git-copy" | "git-receive" | "git-available" | "git-manage" |
+              "git-create" | "git-request";
+type Elements =
+  Record<Button, HTMLButtonElement> &
+  Record<"git-access" | "git-shared" | "git-shared-branch", HTMLSelectElement> &
+  Record<"git-create-name" | "git-sign" | "author", HTMLInputElement> &
+  {"git-create-form": HTMLFormElement; "git-access-status": HTMLElement;
+   "git-account": HTMLDetailsElement; repository: HTMLDialogElement};
+interface Picker {
+  reset(): void;
+  choose(name: string): void;
+  retry(): void;
+}
+
 import { fetchGit, pushGit } from "./git-exchange.mjs";
 import { checkout } from "./git.mjs";
-const $ = (id) => document.getElementById(id);
-let client;
+function $<K extends keyof Elements>(id: K): Elements[K] {
+  const el = document.getElementById(id);
+  if (!el) throw Error("Missing Git control " + id);
+  return el as Elements[K];
+}
+let channel: ClientPlugin<GitAPI> | undefined;
 function connection() {
-  const { session, user, service } = client?.state() || {};
+  const client = channel;
+  if (!client) throw Error("Open Git from Home first.");
+  const { session, user, service } = client.state();
   if (!user || service !== "pside")
     throw Error("Sign in to Home and open Git to share a repository.");
   const check = () => {
@@ -15,26 +67,23 @@ function connection() {
     )
       throw Error("Your Home session changed. Reopen Git.");
   };
-  const invoke = async (method, args = {}) => {
+  const invoke = async <K extends Method>(method: K, ...args: Params<K>) => {
     check();
-    const result = await client.callAs(user, method, args);
+    const result = await client.callAs(user, method, ...args);
     check();
     return result;
   };
-  return {
-    invoke,
-    call: async (request) =>
-      JSON.parse(
-        await invoke("git_repo", { request: JSON.stringify(request) }),
-      ),
-  };
+  const call: Call = async request => JSON.parse(
+    await invoke("git_repo", { request: JSON.stringify(request) }),
+  );
+  return {invoke, call};
 }
 function selected() {
   const name = $("git-shared").value;
   if (!name) throw Error("Open Git and share a repository with PsiDE.");
   return name;
 }
-export async function signingOptions() {
+export async function signingOptions(): Promise<{sign?: Sign}> {
   if (!$("git-sign")?.checked) return {};
   const repository = selected(),
     { invoke } = connection();
@@ -44,7 +93,7 @@ export async function signingOptions() {
     );
   const expected = await invoke("git_key");
   return {
-    sign: async (payload) =>
+    sign: async (payload: Bytes) =>
       invoke("git_sign", { repository, expected, payload }),
   };
 }
@@ -54,18 +103,18 @@ export async function attachGitApp({
   status,
   open,
   reviewAction,
-}) {
+}: Controls) {
   if (
     !document.querySelector('meta[name="pside-host"][content="psibase"]') ||
-    !$("git-account")
+    !document.getElementById("git-account")
   )
     return;
-  const notice = (message) => {
+  const notice = (message: string) => {
     $("git-access-status").hidden = !message;
     $("git-access-status").textContent = message;
   };
-  let change = 0,
-    picker;
+  let change = 0;
+  let picker: Picker | undefined;
   // Keep selection and grants scoped to the active Home session.
   // The old list call is used only by installations without a live carrier.
   const resetBranches = () => {
@@ -82,24 +131,24 @@ export async function attachGitApp({
     $("git-access").value = "create";
     notice("");
   };
-  const action = (id, run, report = status) =>
+  const action = (id: Button, run: () => unknown, report = status) =>
     ($(id).onclick = async () => {
       $(id).disabled = true;
       try {
         await run();
       } catch (err) {
-        report(err.message || "Git is unavailable.");
+        report((err instanceof Error && err.message) || "Git is unavailable.");
       } finally {
         $(id).disabled = false;
       }
     });
   try {
     const { clientPlugin, dock } = await import("./sdk/deps/common-lib.js");
-    client = clientPlugin();
+    const client = channel = clientPlugin<GitAPI>();
     client.onSession(clear);
     $("git-account").hidden = false;
     action("git-manage", () => dock.open("git", "/"));
-    const showBranches = ({ refs, write }) => {
+    const showBranches = ({ refs, write }: Refs) => {
       $("git-sign").disabled = $("git-send").disabled = !write;
       $("git-shared-branch").replaceChildren(
         ...Object.keys(refs).map((b) => new Option(b, b)),
@@ -118,7 +167,7 @@ export async function attachGitApp({
         showBranches(result);
     };
     $("git-shared").onchange = () => branches().catch((e) => status(e.message));
-    if (client.live) {
+    if (typeof client.live === "function") {
       const [
         { query },
         { createElement: h, useEffect, useState, useRef },
@@ -131,13 +180,13 @@ export async function attachGitApp({
       const holder = document.createElement("span");
       $("git-shared").replaceWith(holder);
       function SharedPicker() {
-        const [model, update] = useState({ names: [], selected: "" });
+        const [model, update] = useState<{names: string[]; selected: string}>({ names: [], selected: "" });
         const [attempt, restart] = useState(0);
         const wanted = useRef("");
         const { names, selected } = model;
         useEffect(() => {
           let closed = false,
-            stop,
+            stop: (() => void) | undefined,
             epoch = 0;
           const reset = () => {
             ++epoch;
@@ -230,7 +279,7 @@ export async function attachGitApp({
             id: "git-shared",
             "aria-label": "Account repository",
             value: selected,
-            onChange: (e) => {
+            onChange: (e: ChangeEvent<HTMLSelectElement>) => {
               wanted.current = "";
               update({ names, selected: e.target.value });
             },
@@ -272,6 +321,8 @@ export async function attachGitApp({
       "git-request",
       async () => {
         const access = $("git-access").value;
+        if (access !== "create" && access !== "read" && access !== "write")
+          throw Error("Choose a Git permission.");
         const reply = await connection().call({
           op: "request",
           access,
@@ -329,7 +380,7 @@ export async function attachGitApp({
         );
       } catch (err) {
         notice(
-          err.message ||
+          (err instanceof Error && err.message) ||
             "Request permission to create repositories in Git first.",
         );
       } finally {
@@ -340,13 +391,14 @@ export async function attachGitApp({
       const local = current(),
         name = selected(),
         { call } = connection();
-      if (!local.repo) throw Error("Commit your work first.");
+      const repo = local.repo;
+      if (!repo) throw Error("Commit your work first.");
       if (
         !(await reviewAction(
           new AbortController().signal,
-          "Save " + local.repo.branch + " in " + name + "?",
+          "Save " + repo.branch + " in " + name + "?",
           "All files and earlier versions through " +
-            local.repo.head.slice(0, 12) +
+            repo.head.slice(0, 12) +
             " will be visible to apps with access to this repository.",
           "Save branch",
         ))
@@ -356,22 +408,22 @@ export async function attachGitApp({
         local.key !== current().key ||
         local.revision !== current().revision ||
         selected() !== name ||
-        current().repo?.head !== local.repo.head
+        current().repo?.head !== repo.head
       )
         throw Error("Project changed. Review it again.");
-      await pushGit(call, name, local.repo, (n) =>
+      await pushGit(call, name, repo, (n) =>
         status("Sent " + n + " objects…"),
       );
       if ($("git-shared").value === name) {
         const menu = $("git-shared-branch");
         if (
-          !Array.from(menu.options).some((o) => o.value === local.repo.branch)
+          !Array.from(menu.options).some((o) => o.value === repo.branch)
         )
-          menu.add(new Option(local.repo.branch, local.repo.branch));
-        menu.value = local.repo.branch;
+          menu.add(new Option(repo.branch, repo.branch));
+        menu.value = repo.branch;
         notice("");
       }
-      status("Saved " + local.repo.branch + " in " + name + " on this device.");
+      status("Saved " + repo.branch + " in " + name + " on this device.");
     });
     action("git-copy", async () => {
       const name = selected(),

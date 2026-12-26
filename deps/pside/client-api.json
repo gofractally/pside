@@ -1,0 +1,365 @@
+{
+  "methods": [
+    {
+      "interface": "pside",
+      "name": "ai_status",
+      "args": [],
+      "result": "String",
+      "description": "Inspect the models already shared with PsiDE without prompting."
+    },
+    {
+      "interface": "pside",
+      "name": "ai_models",
+      "args": [],
+      "result": "String",
+      "description": "An explicit refresh may ask the user to share models in @ai."
+    },
+    {
+      "interface": "pside",
+      "name": "ai_find_models",
+      "args": [
+        {
+          "name": "requirements",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "Filter only shared models. This never prompts or calls a provider."
+    },
+    {
+      "interface": "pside",
+      "name": "ai",
+      "args": [
+        {
+          "name": "request",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "ai_submit",
+      "args": [
+        {
+          "name": "request",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "ai_poll",
+      "args": [
+        {
+          "name": "id",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "ai_cancel",
+      "args": [
+        {
+          "name": "id",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "git_key",
+      "args": [],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "git_sign",
+      "args": [
+        {
+          "name": "repository",
+          "type": "String"
+        },
+        {
+          "name": "expected",
+          "type": "String"
+        },
+        {
+          "name": "payload",
+          "type": "Vec<u8>"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "live",
+      "args": [
+        {
+          "name": "query",
+          "type": "Vec<u8>"
+        }
+      ],
+      "result": "Live",
+      "description": "View-only PQL over the repositories Git shares with the active user."
+    },
+    {
+      "interface": "pside",
+      "name": "git_repo",
+      "args": [
+        {
+          "name": "request",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "github_status",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "Ask @github for scoped repository access. PsiDE has no credential."
+    },
+    {
+      "interface": "pside",
+      "name": "github_authorize",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "write",
+          "type": "bool"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "github_poll",
+      "args": [
+        {
+          "name": "id",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "github_release",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "github_execute",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "grant",
+          "type": "String"
+        },
+        {
+          "name": "job",
+          "type": "String"
+        },
+        {
+          "name": "operation",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "github_cancel",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "job",
+          "type": "String"
+        }
+      ],
+      "result": "()",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "cmd_templates",
+      "args": [],
+      "result": "Progress",
+      "description": "List templates available without a network request."
+    },
+    {
+      "interface": "pside",
+      "name": "cmd_new",
+      "args": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "template",
+          "type": "Option<String>"
+        }
+      ],
+      "result": "Progress",
+      "description": "Generate the source folder as one ZIP in a user-selected location."
+    },
+    {
+      "interface": "pside",
+      "name": "cmd_test",
+      "args": [
+        {
+          "name": "suite",
+          "type": "String"
+        },
+        {
+          "name": "report",
+          "type": "Option<String>"
+        }
+      ],
+      "result": "Progress",
+      "description": "Run the pinned Tickets tests, or a JSON test file supplied by the caller."
+    },
+    {
+      "interface": "pside",
+      "name": "cmd_verify",
+      "args": [
+        {
+          "name": "sdk",
+          "type": "Option<String>"
+        },
+        {
+          "name": "report",
+          "type": "Option<String>"
+        }
+      ],
+      "result": "Progress",
+      "description": "Verification runs only in a local host with an explicit trusted SDK."
+    },
+    {
+      "interface": "pside",
+      "name": "cmd_help",
+      "args": [],
+      "result": "Progress",
+      "description": ""
+    },
+    {
+      "interface": "pside",
+      "name": "stage",
+      "args": [
+        {
+          "name": "account",
+          "type": "String"
+        },
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "bytes",
+          "type": "Vec<u8>"
+        },
+        {
+          "name": "total",
+          "type": "u64"
+        }
+      ],
+      "result": "()",
+      "description": "Store one assembled file, relative to the release root. Total is the byte count for the complete build. Stage the files in sequence."
+    },
+    {
+      "interface": "pside",
+      "name": "publish",
+      "args": [
+        {
+          "name": "account",
+          "type": "String"
+        },
+        {
+          "name": "name",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "Ask App Store to activate this exact build. Answer its CID on receipt."
+    },
+    {
+      "interface": "pside",
+      "name": "publishListing",
+      "args": [
+        {
+          "name": "account",
+          "type": "String"
+        },
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "title",
+          "type": "String"
+        },
+        {
+          "name": "summary",
+          "type": "String"
+        },
+        {
+          "name": "category",
+          "type": "String"
+        }
+      ],
+      "result": "String",
+      "description": "Ask App Store to publish a site and create or refresh its public card."
+    }
+  ],
+  "types": [
+    {
+      "name": "Live",
+      "signature": "{ block: u32, pending: bool, followed: bool, answer: Vec<u8> }"
+    },
+    {
+      "name": "Progress",
+      "signature": "{ lines: Vec<String>, done: bool }"
+    }
+  ]
+}
