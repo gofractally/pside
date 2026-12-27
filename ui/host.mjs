@@ -155,7 +155,7 @@ export async function serve(opts) {
       if (u.pathname === "/target.json" && req.method === "GET")
         return send(
           200,
-          active ? { account: opts.account, node: opts.node, token } : null,
+          active ? { account: opts.account, node: opts.node, token, optionalListing: true } : null,
         );
       if (u.pathname === "/publish" && req.method === "POST") {
         if (
@@ -176,12 +176,13 @@ export async function serve(opts) {
               throw Error("Release exceeds the local bridge limit.");
             chunks.push(chunk);
           }
-          const { hash, entries, account, confirm } = JSON.parse(
+          const { hash, entries, account, confirm, list } = JSON.parse(
             Buffer.concat(chunks).toString(),
           );
           if (
             account !== opts.account ||
             confirm !== account ||
+            typeof list !== "boolean" ||
             !Array.isArray(entries) ||
             entries.length > 4096
           )
@@ -200,7 +201,9 @@ export async function serve(opts) {
               .account !== account
           )
             return reject();
-          const result = await publish(files, { ...opts, dryRun: false, list: true }, hash);
+          const { deploymentPlan } = await import("./publish.mjs");
+          deploymentPlan(files, account, list);
+          const result = await publish(files, { ...opts, dryRun: false, list }, hash);
           return send(200, result);
         } finally {
           busy = false;

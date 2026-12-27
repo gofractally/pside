@@ -616,7 +616,7 @@ function refreshBuildMode() {
   modePicker.value = mode ?? "";
   modePicker.dataset.profile = mode ?? "invalid";
   $("export").textContent = mode === "debug" ? "Debug ZIP ↓" : "Release ZIP ↓";
-  $("deploy").title = mode === "debug" ? "Select Release to deploy" : "Build and review for the App Store";
+  $("deploy").title = mode === "debug" ? "Select Release to deploy" : "Build and review deployment";
   $("deploy").disabled = pending || mode !== "release" || !files.has("pside.json") || isNetworkPackage();
 }
 function invalidate(profileOnly = false) {

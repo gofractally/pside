@@ -73,7 +73,7 @@
           <svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" /></svg>Build
         </button>
       </div>
-      <button id="deploy" title="Build and review for the App Store" disabled>
+      <button id="deploy" title="Build and review deployment" disabled>
         <svg viewBox="0 0 24 24">
           <path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6" /></svg
         >Deploy
@@ -895,11 +895,11 @@
     </dialog>
     <dialog id="review" aria-labelledby="review-title">
       <div class="release-heading">
-        <h2 id="review-title">Deploy to the App Store</h2>
+        <h2 id="review-title">Deploy to account</h2>
         <button id="close" class="icon" aria-label="Close deployment">×</button>
       </div>
       <div class="release-body">
-        <section class="store-card" aria-label="App Store listing preview">
+        <section id="listing-preview" class="store-card" aria-label="App Store listing preview" hidden>
           <div class="release-heading">
             <h3>Listing preview</h3>
             <button id="edit-listing" class="plain">Edit listing</button>
@@ -924,6 +924,11 @@
             <summary id="build-summary"></summary>
             <div id="summary"></div>
           </details>
+          <label class="listing-choice">
+            <input id="deploy-list" type="checkbox" autocomplete="off" aria-controls="listing-preview" aria-describedby="listing-hint">
+            List this release in the App Store
+          </label>
+          <p id="listing-hint">Anyone can open the deployed app by account name. Existing listings stay unchanged.</p>
           <p id="instruction"></p>
           <button id="switch-account" class="primary" hidden>Switch account</button>
           <button id="rebind" class="primary" hidden>Change account and rebuild</button>

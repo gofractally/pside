@@ -1,6 +1,7 @@
 // Only the editor can call this module. A preview runs in an opaque sandbox
 // and has neither a Home session nor access to the local signing bridge.
 import { accountNumber, accountName } from "./sdk/account-codec.mjs";
+import { outputProfile, recordedProfile, settingsFile } from "./build-profiles.mjs";
 import { byteCount, fingerprint } from "./files.mjs";
 import { checkReleaseDependencies } from "./interface-project.mjs";
 
@@ -29,6 +30,8 @@ export function serviceModules(files, account) {
     throw Error("Invalid service mapping in psibase.json.");
   const n = Object.keys(code).length;
   if (n === 0 && !paths.length) return [];
+  if (!n && paths.includes("server/" + account + ".wasm"))
+    throw Error("This service uses the units-v1 layout. Choose Run in Home in PsiDE for Mac to deploy it on your local development chain.");
   if (n < 1 || n > 2 || app.account !== account || paths.length !== n * 2)
     throw Error("Declare the service and optional +1 query in psibase.json and include their matching Wasm and schema files.");
   const owner = accountNumber(account);
@@ -54,9 +57,25 @@ export function serviceModules(files, account) {
   });
 }
 
-export function listing(files, account) {
+// Listing is a separate decision. All deployments still bind the account,
+// reviewed release profile and service targets before staging any bytes.
+export function deploymentPlan(files, account, list = false) {
+  if (typeof list !== "boolean") throw Error("Choose whether to list this release.");
   if (!account || parse(files, "psibase.json").account !== account)
     throw Error("Rebuild the project for the selected account.");
+  const source = new Map();
+  const settings = files.get("source/" + settingsFile);
+  if (settings) source.set(settingsFile, settings);
+  if (settings || files.has(outputProfile)) recordedProfile(source, files, "release");
+  const modules = serviceModules(files, account);
+  return { modules, card: list ? readCard(files) : undefined };
+}
+
+export function listing(files, account) {
+  return deploymentPlan(files, account, true).card;
+}
+
+function readCard(files) {
   const { name: title, summary, category } = parse(files, "profile.json");
   if (!field(title, 40) || !field(summary, 100))
     throw Error(
@@ -75,7 +94,6 @@ export function listing(files, account) {
     ].includes(category)
   )
     throw Error("Choose a valid App Store category in the listing profile.");
-  serviceModules(files, account);
   return { title, summary, category };
 }
 
@@ -95,7 +113,7 @@ export function browserUploadIssue(files) {
 export async function publishWithHome(
   plugin,
   result,
-  { progress = () => {}, current, network },
+  { progress = () => {}, current, network, list = false },
 ) {
   const { files, account, hash } = result;
   const check = () => {
@@ -103,7 +121,7 @@ export async function publishWithHome(
       throw Error("Account or build changed. Review the release again.");
   };
   check();
-  const card = listing(files, account);
+  const { card } = deploymentPlan(files, account, list);
   if (hash !== (await fingerprint(files)))
     throw Error("The release changed. Rebuild before publishing.");
   const issue = browserUploadIssue(files);
@@ -129,17 +147,16 @@ export async function publishWithHome(
   check();
   if (hash !== (await fingerprint(files))) throw Error("The release changed. Review it again.");
   check();
-  progress(files.has("server/service.wasm")
-    ? "Review the code in Accounts, the folder in Files and the listing in App Store…"
-    : "Review the page entry in Accounts, the folder in Files and the listing in App Store…");
-  const cid = await plugin.callAs(account, "publishListing", {
-    account,
-    name,
-    ...card,
-  });
+  progress(list
+    ? "Review the release in Accounts, Files and App Store…"
+    : "Review the release in Accounts and Files…");
+  check();
+  const cid = card
+    ? await plugin.callAs(account, "publishListing", { account, name, ...card })
+    : await plugin.callAs(account, "publish", { account, name });
   if (!cid || typeof cid !== "string")
     throw Error(
-      "No release receipt was returned. Check the listing before trying again.",
+      "No release receipt was returned. Check the deployed account before trying again.",
     );
   return { cid, folder: "/apps/pside/" + name };
 }
@@ -257,7 +274,7 @@ export async function publisher({ onChange = () => {} } = {}) {
         siteOnly: false,
       };
     },
-    async publish(result, { confirm, current }) {
+    async publish(result, { confirm, current, list = false }) {
       if (
         !target ||
         target.account !== result.account ||
@@ -265,7 +282,9 @@ export async function publisher({ onChange = () => {} } = {}) {
         !current()
       )
         throw Error("Check the signing account and rebuild before publishing.");
-      listing(result.files, result.account);
+      deploymentPlan(result.files, result.account, list);
+      if (!target.optionalListing)
+        throw Error("Restart the local PsiDE server with support for optional listings.");
       const res = await fetch("./publish", {
         method: "POST",
         headers: {
@@ -275,12 +294,13 @@ export async function publisher({ onChange = () => {} } = {}) {
         body: JSON.stringify({
           account: result.account,
           confirm,
+          list,
           hash: result.hash,
           entries: [...result.files].map(([k, v]) => [k, base64(v)]),
         }),
       });
       const out = await res.json();
-      if (!res.ok) throw Error(out.error || "Could not publish the listing.");
+      if (!res.ok) throw Error(out.error || "Could not deploy the release.");
       return out;
     },
   };

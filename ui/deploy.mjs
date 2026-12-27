@@ -133,7 +133,7 @@ async function inspect(root, account) {
     check(source.format !== "network-v1", "Install network packages through a full node with the package administrator’s approval.");
   }
   const app = await metadata("psibase.json");
-  await metadata("profile.json");
+  if (files.has("profile.json")) await metadata("profile.json");
   check(
     app.account === undefined || app.account === account,
     "The selected account does not match psibase.json.",

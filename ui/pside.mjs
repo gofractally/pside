@@ -350,7 +350,9 @@ async function main() {
     }
     const r = await publish(files, { ...v, dryRun: !v.apply }, hash);
     console.log(
-      (r.dryRun ? "Validated locally · no upload" : "Deployed via App Store") +
+      (r.dryRun
+          ? (v.list ? "Validated deployment and listing locally" : "Validated deployment locally") + " · no upload"
+          : v.list ? "Deployed and listed" : "Deployed without changing the App Store") +
         "  @" +
         r.account +
         "  " +

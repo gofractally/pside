@@ -24,6 +24,7 @@ declare module "node:child_process" {
   }): { error?: Error; signal: string | null; status: number | null; stdout: string; stderr: string };
 }
 declare module "node:fs" {
+  export function chmodSync(path: string, mode: number): void;
   export function copyFileSync(source: URL, target: string): void;
   export function mkdtempSync(prefix: string): string;
   export function mkdirSync(path: string, options: { recursive: true }): string | undefined;

@@ -1,6 +1,6 @@
 // Account choice is separate from publication. Always rebuild the source
 // snapshot after changing its address; never edit a compiled release.
-import { browserUploadIssue, serviceModules } from "./publish.mjs";
+import { browserUploadIssue, deploymentPlan } from "./publish.mjs";
 import { markdown } from "./doc-markdown.mjs";
 import { byteCount } from "./files.mjs";
 const decoder = new TextDecoder();
@@ -156,6 +156,7 @@ export function deployment({
   const dialog = $("review"),
     accounts = $("deploy-account");
   const outcome = $("outcome");
+  const includeListing = $("deploy-list");
   let release,
     state,
     busy = false,
@@ -183,14 +184,22 @@ export function deployment({
   function display() {
     const selected = accounts.value;
     const signedIn = state?.user;
+    const list = includeListing.checked;
+    $("listing-preview").hidden = !list;
+    $("listing-hint").textContent = list
+      ? "The deployment and listing must both succeed. If either fails, neither takes effect."
+      : "Anyone can open the deployed app by account name. Existing listings stay unchanged.";
+    $("target").textContent = signedIn ? "@" + signedIn + " · " + bridge.network : bridge.network || "Local builds";
     let unavailable;
     let modules = [];
     try {
-      modules = serviceModules(release.files, release.account);
+      modules = deploymentPlan(release.files, release.account, list).modules;
+      if (list && !$("listing").firstChild) renderListing($("listing"), release, b64);
       if (state && !state.local) unavailable = browserUploadIssue(release.files);
       if (state?.siteOnly && modules.length) unavailable = "This publisher accepts site releases only.";
     } catch (error) {
       unavailable = error.message;
+      if (list) $("listing").replaceChildren(el("p", error.message, "store-content"));
     }
     const mismatch = selected !== release.account;
     let message;
@@ -207,6 +216,7 @@ export function deployment({
     if (sent)
       message =
         "Edit the project and choose Deploy again to publish an update.";
+    else if (unavailable) message = unavailable;
     else if (!live)
       message = locked
         ? "The services in this build are bound to @" +
@@ -214,12 +224,11 @@ export function deployment({
           ". Open PsiDE in Home or connect a clpsi signer to install them."
         : "Live deployment needs PsiDE in Home or a connected clpsi signer. You can still review this build and save its Release ZIP from Preview.";
     else if (!state) message = "Checking available accounts…";
-    else if (unavailable) message = unavailable;
     else if (state.acting)
       message =
         "You’re acting as @" +
         signedIn +
-        ". The App Store requires an account with its own sign-in. Choose Return in the Home account menu, then reopen PsiDE and choose Deploy.";
+        ". Deployment requires an account with its own sign-in. Choose Return in the Home account menu, then reopen PsiDE and choose Deploy.";
     else if (locked && mismatch)
       message =
         "The services in this build are bound to @" +
@@ -236,7 +245,7 @@ export function deployment({
         release.account +
         ". Change the project’s account to @" +
         selected +
-        " and rebuild before publishing. Your listing name stays the same.";
+        " and rebuild before deploying.";
       $("rebind").hidden = false;
     } else {
       const targets = modules.map(m => "@" + m.target).join(" and ");
@@ -244,13 +253,15 @@ export function deployment({
       const setup = modules.length === 2 && !state.local
         ? "Home requires an existing +1 query account and HTTP route. Use the native deploy command for initial setup or to register package schemas. "
         : "";
-      const approvals = state.local ? "" : "Review Accounts, Files and App Store when prompted. ";
-      message = "Publish the full release, including source, at @" + selected + ". " +
-        code + setup + approvals + "The site and listing change together. Check for secrets before signing.";
+      const approvals = state.local ? "" : list
+        ? "Review Accounts, Files and App Store when prompted. "
+        : "Review Accounts and Files when prompted. ";
+      message = "Deploy the full release, including source, at @" + selected + ". " +
+        code + setup + approvals + "Check for secrets before signing.";
       $("confirm").hidden = false;
       $("confirmLabel").hidden = !state.local;
       $("match").required = !!state.local;
-      $("apply").textContent = "Deploy @" + selected;
+      $("apply").textContent = (list ? "Deploy and list @" : "Deploy @") + selected;
     }
     $("instruction").textContent = message;
   }
@@ -289,11 +300,11 @@ export function deployment({
         ),
       );
       if (choice && available.includes(choice)) accounts.value = choice;
-      if (next.user !== previous) $("match").value = "";
+      if (next.user !== previous) {
+        $("match").value = "";
+        if (previous) includeListing.checked = false;
+      }
       state = next;
-      $("target").textContent = next.user
-        ? "@" + next.user + " · App Store"
-        : bridge.network;
       display();
     } catch (error) {
       if (seq !== generation || !dialog.open) return;
@@ -309,6 +320,9 @@ export function deployment({
     if (!release) return rebuild(open);
     state = null;
     sent = false;
+    includeListing.checked = false;
+    includeListing.disabled = false;
+    $("listing").replaceChildren();
     pendingRefresh = false;
     accounts.replaceChildren();
     $("match").value = "";
@@ -332,12 +346,13 @@ export function deployment({
     dialog.showModal();
     try {
       locked = addressLocked(release);
-      renderListing($("listing"), release, b64);
       display();
       refresh();
     } catch (error) {
       $("listing").replaceChildren();
       $("instruction").textContent = "Fix the release metadata, then rebuild.";
+      $("confirm").hidden = true;
+      includeListing.disabled = true;
       release = null;
       showError(error);
     }
@@ -346,6 +361,7 @@ export function deployment({
     busy = value;
     for (const control of dialog.querySelectorAll("button,input,select"))
       control.disabled = value;
+    if (sent) includeListing.disabled = true;
   }
   async function action(work) {
     if (busy || !release || sent) return;
@@ -397,7 +413,14 @@ export function deployment({
   $("manage-accounts").onclick = () => home(() => bridge.select());
   $("switch-account").onclick = () => home(() => bridge.select(accounts.value));
   $("new-account").onclick = () => home(() => bridge.create());
+  includeListing.onchange = () => {
+    if (busy || !release || sent) return;
+    $("match").value = "";
+    notice();
+    display();
+  };
   accounts.onchange = () => {
+    includeListing.checked = false;
     $("match").value = "";
     notice();
     display();
@@ -428,6 +451,7 @@ export function deployment({
     const r = release;
     action(async () => {
       const account = accounts.value,
+        list = includeListing.checked,
         confirm = $("match").value;
       if (
         account !== r.account ||
@@ -437,6 +461,7 @@ export function deployment({
         throw Error("Confirm the exact deployment account.");
       const fresh = await bridge.state();
       if (
+        current() !== r || includeListing.checked !== list ||
         fresh.user !== account ||
         fresh.acting ||
         (fresh.siteOnly && locked)
@@ -447,8 +472,9 @@ export function deployment({
       notice("Uploading the release to Files…");
       const result = await bridge.publish(r, {
         confirm: state.local ? confirm : account,
+        list,
         progress: notice,
-        current: () => current() === r && dialog.open,
+        current: () => current() === r && dialog.open && includeListing.checked === list,
       });
       sent = true;
       remember(account);
@@ -456,7 +482,7 @@ export function deployment({
       const message =
         "Deployed @" +
         account +
-        " through the App Store. " +
+        (list ? " and updated its App Store listing. " : " without changing the App Store. ") +
         (result.cid || result.folder || "");
       notice(message);
       say(message);

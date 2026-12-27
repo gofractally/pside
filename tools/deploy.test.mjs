@@ -33,6 +33,7 @@ for (const name of [
     join(tmp, name + ".mjs"),
   );
 }
+await copyFile(join(sdk, "build-profiles.mjs"), join(tmp, "build-profiles.mjs"));
 const { deploy, deployedCodeHash } = await import(
   pathToFileURL(join(tmp, "deploy.mjs"))
 );
@@ -71,7 +72,7 @@ async function fixture(n, options = {}) {
   const psibase = join(dir, "psibase");
   await mkdir(join(root, "site"), { recursive: true });
   await writeFile(join(root, "site/index.html"), "hello");
-  await writeFile(
+  if (options.profile !== false) await writeFile(
     join(root, "profile.json"),
     JSON.stringify(options.profile ?? profile),
   );
@@ -365,7 +366,7 @@ test("Home sends the listing once and reports an unsuccessful commit as a failur
     },
   };
   await assert.rejects(
-    publishWithHome(plugin, result, { current: () => true }),
+    publishWithHome(plugin, result, { current: () => true, list: true }),
     /listing rejected/,
   );
   assert.deepEqual(
@@ -376,4 +377,83 @@ test("Home sends the listing once and reports an unsuccessful commit as a failur
     calls.every((c) => c.user === "shop" && c.args.name === "r-" + result.hash),
   );
   assert.equal(calls.at(-1).args.title, "Shop");
+});
+
+test("an unlisted release needs no store profile, including on the CLI", async () => {
+  const { run, calls } = await fixture(1, { profile: false });
+  await assert.rejects(run({ list: true }), /Missing profile.json/);
+  await run({});
+  const log = await calls();
+  assert.deepEqual(log.map(({ args }) => args[0]), ["files", "push"]);
+  const actions = JSON.parse(log.at(-1).input);
+  assert.ok(actions.some(({ method }) => method === "setEntry"));
+  assert.ok(actions.every(({ service }) => service !== "appstore"));
+});
+
+test("Home defaults to an account deployment and never sends listing details without opt-in", async () => {
+  const { publishWithHome } = await import(pathToFileURL(join(tmp, "publish.mjs")));
+  const { fingerprint } = await import(pathToFileURL(join(tmp, "files.mjs")));
+  for (const metadata of [undefined, { ...profile, category: "unknown" }, profile]) {
+    const files = new Map([
+      ["psibase.json", Buffer.from('{"account":"shop"}')],
+      ["site/index.html", Buffer.from("test release")],
+    ]);
+    if (metadata) files.set("profile.json", Buffer.from(JSON.stringify(metadata)));
+    const result = { account: "shop", files, hash: await fingerprint(files) };
+    const calls = [];
+    const plugin = {
+      state: () => ({ user: "shop" }),
+      async callAs(user, method, args) {
+        calls.push({ user, method, args });
+        if (method === "publish") return cid;
+      },
+    };
+    const send = list => publishWithHome(plugin, result, { current: () => true, list });
+    if (metadata !== profile) await assert.rejects(send(true), /profile.json|category/);
+    await assert.rejects(send("false"), /whether to list/);
+    assert.equal(calls.length, 0);
+    assert.equal((await send()).cid, cid);
+    assert.deepEqual(calls.map(c => c.method), [...Array(files.size).fill("stage"), "publish"]);
+    assert.deepEqual(calls.at(-1).args, { account: "shop", name: "r-" + result.hash });
+  }
+});
+
+test("unlisted Home publication cannot bypass account, source, service, role or release checks", async () => {
+  const { homePublisher } = await import(pathToFileURL(join(tmp, "publish.mjs")));
+  const { fingerprint } = await import(pathToFileURL(join(tmp, "files.mjs")));
+  let acting = false, signedIn = "shop";
+  const calls = [];
+  const bridge = homePublisher({
+    inRole: () => acting,
+    plugin: {
+      onState() {},
+      state: () => ({ user: signedIn }),
+      async callAs(_user, method) {
+        calls.push(method);
+        signedIn = "other";
+      },
+    },
+  });
+  async function run(manifest, extra = [], change = false) {
+    const files = new Map([
+      ["psibase.json", Buffer.from(JSON.stringify(manifest))],
+      ["site/index.html", Buffer.from("test release")],
+      ...extra,
+    ]);
+    const hash = await fingerprint(files);
+    if (change) files.set("site/index.html", Buffer.from("switched"));
+    return bridge.publish({ account: "shop", files, hash }, { current: () => true });
+  }
+  const app = { account: "shop" };
+  await assert.rejects(run({ account: "other" }), /selected account/);
+  await assert.rejects(run(app, [], true), /release changed/);
+  await assert.rejects(run({ ...app, code: { "server/service.wasm": "" } }), /matching Wasm/);
+  await assert.rejects(run(app, [["server/shop.wasm", wasm]]), /Run in Home/);
+  await assert.rejects(run(app, [["build-profile.json", Buffer.from('{"name":"debug"}')]]), /Expected release/);
+  acting = true;
+  await assert.rejects(run(app), /own sign-in/);
+  assert.deepEqual(calls, []);
+  acting = false;
+  await assert.rejects(run(app), /Account or build changed/);
+  assert.deepEqual(calls, ["stage"]);
 });
