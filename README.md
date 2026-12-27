@@ -24,6 +24,10 @@ To try the workflow, open [gofractally/tokens](https://github.com/gofractally/to
 
 The [network SDK profile](ui/network) keeps its pinned driver revisions separate from the editor’s own build recipe. Its compiler and library blobs come from the existing SDK. To check the units, network and system SDK input lists and the offline manifest, run `node tools/network-sdk.mjs PATH_TO_PSIDE_KIT`. Add `--update` after changing the profile to refresh the offline hashes. Updating the profile requires reviewing the corresponding SDK and project locks together.
 
+## Audit the project
+
+Open **Audit** beside **Tests** and select a finding to jump to its source. The same checks run locally with `pside audit .` or `clpsi pside audit . --sdk /path/to/ide`. Use `--json` for automation. See [rules, coverage and exit status](docs/side-auditor.md). The coding assistant checks proposed changes before presenting them and receives the rule, location and corrective guidance.
+
 ## Measure data efficiency
 
 Run a project in the local Home preview. Open **Data efficiency** to inspect the session and download JSON. The Test chain panel also reports the service operations in a scripted replay. Its bundled Tickets scenario uses a fixed reference build. Use the project preview to measure changes to your own compiled code.

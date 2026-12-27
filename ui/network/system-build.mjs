@@ -9,7 +9,7 @@ import { sha256 } from "./interface-compat.mjs";
 const decode = new TextDecoder("utf-8", { fatal: true });
 const json = (files, p) => JSON.parse(decode.decode(files.get(p)));
 const asset =
-  /^(?:psibase\.json|profile\.json|terms-of-service\.md|appstore\/(?:listing\.md|img\/[\w.-]+\.(?:png|jpe?g|webp|svg))|site\/(?:_csp|_csp-paths|_spa|message-schema|.+\.(?:html|css|m?js|json|webmanifest|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|txt)))$/;
+  /^(?:psibase\.json|profile\.json|terms-of-service\.md|appstore\/(?:listing\.md|img\/[\w.-]+\.(?:png|jpe?g|webp|svg))|site\/(?:_csp|_csp-paths|_spa|message-schema|.+\.(?:html|css|m?js|json|webmanifest|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|pssz|txt)))$/;
 function check(value, message) {
   if (!value) throw Error(message);
 }

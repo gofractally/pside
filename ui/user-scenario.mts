@@ -72,6 +72,7 @@ export type Scenario = {
   fixtures?: Record<string, Fixture>;
   app: string;
   transport?: "pssz";
+  bytes?: "binary";
   users: string[];
   devices?: Record<string, string>;
   home?: boolean;
@@ -204,6 +205,7 @@ export function readScenario(script: string): Scenario {
     [
       "app",
       "transport",
+      "bytes",
       "users",
       "steps",
       "plugin",
@@ -218,6 +220,7 @@ export function readScenario(script: string): Scenario {
     "scenario",
   );
   required(s.transport === undefined || s.transport === "pssz", "Invalid page transport");
+  required(s.bytes === undefined || (s.transport === "pssz" && s.bytes === "binary"), "Binary page bytes require PSSZ transport");
   required(
     text(s.app) && /^[a-z]/.test(s.app) && !["supervisor", "home", "cli"].includes(s.app),
     "Invalid test app",

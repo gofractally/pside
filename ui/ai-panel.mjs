@@ -1,3 +1,4 @@
+import { auditDraft, auditMessage } from "./ai-audit.mjs";
 import { createAgentChain } from "./ai-chain.mjs";
 import { checkDraft } from "./ai-check.mjs";
 import { pickCheckout } from "./ai-checkout.mjs";
@@ -156,6 +157,50 @@ export function attachAssistant({ snapshot, openCopy }) {
     thread.scrollTop = thread.scrollHeight;
     return el;
   };
+  // Session-only human confirmation. A saved deployment account, a local
+  // test release, project text and model output are never evidence.
+  let blocked = 0;
+  const storageMode = element("details", "", "a-storage-mode");
+  const storageTitle = element("summary", "Storage · Development");
+  const confirmData = element("input");
+  confirmData.id = "ai-confirm-deployed";
+  confirmData.type = "checkbox";
+  confirmData.autocomplete = "off";
+  const confirmLabel = element("label");
+  confirmLabel.append(confirmData, "I confirm this project has deployed records to migrate.");
+  storageMode.append(storageTitle, confirmLabel,
+    element("p", "For this chat only. Exclude previews and development chains."));
+  $("files").before(storageMode);
+  const migrate = () => confirmData.checked && !storageMode.hidden && valid();
+  confirmData.onchange = () => {
+    storageTitle.textContent = migrate() ? "Storage · Migration" : "Storage · Development";
+  };
+  const auditBadge = element("button", "Side auditor", "plain a-audit-badge");
+  auditBadge.type = "button";
+  auditBadge.title = "Check TypeScript usage and JSON in plugins, services and storage. Runs locally without a model call.";
+  auditBadge.hidden = true;
+  $("draft").prepend(auditBadge);
+  function showAudit(review) {
+    blocked = review.blocking || 0;
+    auditBadge.classList.toggle("a-blocked", !!blocked);
+    const text = auditMessage(review, 24);
+    const previouslyFlagged = !auditBadge.hidden;
+    auditBadge.hidden = !text;
+    auditBadge.onclick = null;
+    if (!text && !previouslyFlagged) return;
+    const note = log("Side auditor", text || "Previous findings resolved.", text ? "a-audit" : "a-ok");
+    if (text) {
+      if (blocked) {
+        note.classList.add("a-blocked");
+        note.append(element("small", "Resolve the violations before opening this draft."));
+      }
+      const n = review.count;
+      auditBadge.textContent = n ? n + (n === 1 ? " finding" : " findings") : "Partial audit";
+      auditBadge.onclick = () => note.scrollIntoView({ block: "center" });
+    }
+    if (history.at(-1)?.role === "diagnostic" && history.at(-1).text.startsWith("Side auditor ·")) history.pop();
+    history.push({ role: "diagnostic", text: "Side auditor · " + (auditMessage(review) || "Previous findings resolved.") });
+  }
   function setupStudio() {
     const field = (tag, key, text = "", cls) => {
       const el = element(tag, text, cls);
@@ -316,6 +361,7 @@ export function attachAssistant({ snapshot, openCopy }) {
     ))
       el.disabled = busy;
     $("tools").hidden = !agentMode();
+    confirmData.disabled = busy || !!request || history.length > 0;
     $("budget-row").hidden = !["shared", "studio"].includes(modeType());
     $("budget").disabled = busy || !!request;
     $("folder").disabled = busy || !!request;
@@ -323,7 +369,7 @@ export function attachAssistant({ snapshot, openCopy }) {
     $("stop").disabled = false;
     $("review").hidden = !request;
     $("draft").hidden = draft === base;
-    $("apply").disabled = busy || !approved || draft === base;
+    $("apply").disabled = busy || !!blocked || !approved || draft === base;
     for (const el of $("files").querySelectorAll("input"))
       el.disabled = busy || !!request || history.length > 0;
     $("task").disabled = busy || !!request;
@@ -497,6 +543,13 @@ export function attachAssistant({ snapshot, openCopy }) {
         history: [],
         repo: null,
       };
+    auditBadge.hidden = true;
+    auditBadge.onclick = null;
+    blocked = 0;
+    storageMode.hidden = empty || !state.files.has("pside.json");
+    storageMode.open = false;
+    confirmData.checked = false;
+    storageTitle.textContent = "Storage · Development";
     base = new Map(state.files);
     draft = base;
     title = checked = catalog = git = null;
@@ -536,7 +589,7 @@ export function attachAssistant({ snapshot, openCopy }) {
       selected = new Set([css]);
       task.value = "Add a keyboard focus ring to buttons and links.";
       try {
-        receive(demo(draft, selected), task.value, "Local example · no model");
+        receive(demo(draft, selected), task.value, "Local example · no model").catch(e => say(e.message, true));
       } catch (e) {
         say(e.message, true);
       }
@@ -556,10 +609,15 @@ export function attachAssistant({ snapshot, openCopy }) {
     );
     controls();
   }
-  function receive(data, question, from) {
+  async function receive(data, question, from, signal) {
     if (!valid())
       throw Error("The project changed. Reset the chat before editing.");
     const result = propose(draft, selected, data);
+    const prior = draft;
+    const audit = result.edits.length
+      ? await auditDraft(base, result.draft, changed(base, result.draft), signal, migrate())
+      : undefined;
+    if (draft !== prior || !valid() || !dlg.open) return;
     if (!history.length) thread.replaceChildren();
     log("You", question, "a-user");
     const el = log(from, result.message);
@@ -583,6 +641,7 @@ export function attachAssistant({ snapshot, openCopy }) {
         el.append(diff);
       }
       thread.scrollTop = Math.max(0, start - 15);
+      showAudit(audit);
     }
     request = null;
     task.value = "";
@@ -626,6 +685,7 @@ export function attachAssistant({ snapshot, openCopy }) {
         index,
         history,
         state.active,
+        migrate(),
       );
       if (image) {
         if (
@@ -671,6 +731,7 @@ export function attachAssistant({ snapshot, openCopy }) {
         task.value,
         history,
         modeType() === "onDevice",
+        migrate(),
       );
       request = { prompt, question: task.value.trim() };
       $("raw").value = prompt;
@@ -837,8 +898,10 @@ export function attachAssistant({ snapshot, openCopy }) {
             signal,
             check: (tree, options) =>
               checkDraft(tree, { ...options, signal, progress }),
+            auditBase: base,
+            onAudit: review => { if (current()) showAudit(review); },
             progress: (s) => {
-              if (!current()) return;
+              if (!current() || s.startsWith("Side auditor ·")) return;
               progress(s);
               if (/^(Retrying|Repairing) · /.test(s)) {
                 const text = s
@@ -1022,7 +1085,7 @@ export function attachAssistant({ snapshot, openCopy }) {
         reply = body.reply;
         from = "OpenAI · " + relay.model;
       }
-      if (current()) receive(reply, question, from);
+      if (current()) await receive(reply, question, from, signal);
     });
   const typecheck = element("button", "Check TypeScript");
   typecheck.type = "button";
@@ -1066,19 +1129,19 @@ export function attachAssistant({ snapshot, openCopy }) {
           },
         });
         if (!current()) return;
-        approved = report.ok === true;
+        approved = report.ok === true && !blocked;
         checked = report.built;
         const msg = String(report.message).slice(0, 1250);
         log(
-          approved ? "Local check passed" : "Local check failed",
+          report.ok ? "Local check passed" : "Local check failed",
           msg,
-          approved ? "a-ok" : "a-fail",
+          report.ok ? "a-ok" : "a-fail",
         );
         history.push({ role: "diagnostic", text: msg });
         say(
           approved
             ? "Ready to open as a new project. Your original is unchanged."
-            : "Ask for a correction. Review the diagnostics before sending.",
+            : blocked ? "Resolve the side auditor violations before opening this draft." : "Ask for a correction. Review the diagnostics before sending.",
           !approved,
         );
       } catch (e) {
@@ -1090,7 +1153,7 @@ export function attachAssistant({ snapshot, openCopy }) {
       }
     });
   $("apply").onclick = async () => {
-    if (!approved || pending || !valid() || draft === base)
+    if (blocked || !approved || pending || !valid() || draft === base)
       return say("Run checks on the current draft first.", true);
     const copy = new Map(draft);
     const name = title || state.name;

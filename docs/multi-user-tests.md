@@ -305,3 +305,7 @@ For a frame using Supervisor, specify `frame.supervisor` and an explicit `backgr
 Each actor has a private simulated notification sink. Home groups mentions by app and opaque conversation ID. `mentions` counts accepted mentions, `mentionNotices` counts new notice identities and `mentionAlerts` counts non-silent presentations. These totals survive a read. `activeNotices` counts the notices still open and `noticeCount` sums the unread counts they show. Wait for the first presentation before sending a second burst to verify a quiet update to the same notice.
 
 The frame receives `dock.visible()` and `dock.onVisibility(callback)`. The app supplies the named frame actions. Use an acknowledged delivery before a negative counter assertion. Hidden frames stay alive in the test for observation. The counters use the device's contact, mute and block settings. Home's separate browser tests cover the real prompt, durable grants, frame creation, teardown and revocation. Neither test requires OS notification permissions or injects account keys into another actor's page.
+
+## Binary page data
+
+Set `"transport": "pssz"` and `"bytes": "binary"` together in a user scenario to match a page using `clientPlugin({transport:"pssz", bytes:"binary"})`. Events and results then expose byte fields as Uint8Array, including on calls without arguments. Use a typed browser step to compare byte contents. Publish additional binary schemas under `site/*.pssz` in network projects.

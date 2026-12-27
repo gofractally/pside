@@ -11,6 +11,8 @@ import {
   rm,
 } from "node:fs/promises";
 import { createReadStream } from "node:fs";
+import { createBrotliDecompress } from "node:zlib";
+import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -83,7 +85,7 @@ const mime = {
   jpg: "image/jpeg",
 };
 const publicFiles =
-  /^(?:index\.html|desk\.css|dependencies\.css|pass\.css|(?:efficiency|developer|developer-view|developer-reader|release-git|self-preview|self-host|self-assets|app-rust|app-live|appstore-rust|appstore-web|build-jobs|rustc-job|client-schema|publish|deploy-panel|cpp-service|interface-project|interface-compat|interface-bindings|project-libraries|ai-client|ai-tools|intellisense|intellisense-worker|typed-interfaces|appstore-types|typecheck|cargo|compiler-cache|compiler-store|cargo-driver|cargo-opt|cargo-schema|macro-host|pass-broker|verify|verify-panel|store-read|archive|home-shell|playground|live|multi-user|user-scenario|user-frame|background-lab|peer-dock|peer-intro|peer-home|chain-runtime|native-profile|ai-chain|preview-build|example-upgrade|debug|debug-session|debug-compile|debug-panel|debug-probes|desk|schema-docs|annotations|account-api|api-docs|doc-markdown|doc-reference|dependencies|service-api|app-view|layout|vim|chain|chain-panel|worker|engine|files|cpp|rust|project|prompt|ai-panel|github|github-vault|github-panel|github-open|github-graph|github-view|github-full|git-sync|git-panel|git-exchange|git-store|git-app|git-integrate|git-diff|ai-workspace|ai-git|pinned|test-funding|test-worker|test-runner|test-panel|test-compiler|ai-core|ai-practice|ai-check|ai-capture|ai-preview|ai-checkout|provenance|git|schema)\.mjs|mark\.svg|network\/(?:[a-z0-9-]+\.mjs|sdk\/(?:[a-z0-9-]+\/)?[a-z0-9-]+\.(?:js|mjs|json|lock))|sdk\/.+|templates\/.+|examples\/.+)$/;
+  /^(?:index\.html|desk\.css|dependencies\.css|pass\.css|(?:efficiency|developer|developer-view|developer-reader|release-git|self-preview|self-host|self-assets|app-rust|app-live|appstore-rust|appstore-web|build-jobs|rustc-job|client-schema|publish|deploy-panel|cpp-service|interface-project|interface-compat|interface-bindings|project-libraries|ai-client|ai-tools|intellisense|intellisense-worker|typed-interfaces|appstore-types|typecheck|cargo|compiler-cache|compiler-store|cargo-driver|cargo-opt|cargo-schema|macro-host|pass-broker|verify|verify-panel|store-read|archive|home-shell|playground|live|multi-user|user-scenario|user-frame|background-lab|peer-dock|peer-intro|peer-home|chain-runtime|native-profile|ai-chain|preview-build|example-upgrade|debug|debug-session|debug-compile|debug-panel|debug-probes|desk|schema-docs|annotations|account-api|api-docs|doc-markdown|doc-reference|dependencies|service-api|app-view|layout|vim|chain|chain-panel|worker|engine|files|cpp|rust|project|prompt|ai-panel|ai-audit|audit-project|audit-worker|audit-panel|github|github-vault|github-panel|github-open|github-graph|github-view|github-full|git-sync|git-panel|git-exchange|git-store|git-app|git-integrate|git-diff|ai-workspace|ai-git|pinned|test-funding|test-worker|test-runner|test-panel|test-compiler|ai-core|ai-practice|ai-check|ai-capture|ai-preview|ai-checkout|provenance|git|schema)\.mjs|mark\.svg|network\/(?:[a-z0-9-]+\.mjs|sdk\/(?:[a-z0-9-]+\/)?[a-z0-9-]+\.(?:js|mjs|json|lock))|sdk\/.+|templates\/.+|examples\/.+)$/;
 export async function serve(opts) {
   const base = await realpath(home);
   let origin,
@@ -211,24 +213,46 @@ export async function serve(opts) {
           : safePath(decodeURIComponent(u.pathname.slice(1)));
       if (!publicFiles.test(p))
         return send(404, { error: "Missing resource." });
-      const f = await realpath(join(base, p));
+      // In self-built releases the SDK may be stored as Brotli files.
+      // Serve the same decoded module and MIME type as the chain's sites host.
+      let stored = p, f;
+      try {
+        f = await realpath(join(base, p));
+      } catch (error) {
+        if (error.code !== "ENOENT" || !p.startsWith("sdk/") || p.endsWith(".br")) throw error;
+        stored = p + ".br";
+        f = await realpath(join(base, stored));
+      }
       if (
-        f !== join(base, p) ||
+        f !== join(base, stored) ||
         relative(base, f).startsWith(".." + sep) ||
-        !publicFiles.test(p)
+        !publicFiles.test(stored)
       )
         return reject();
       if (opts.sign && f === (await realpath(opts.sign))) return reject();
       const info = await lstat(f);
       if (!info.isFile()) return reject();
+      if (p === "index.html") {
+        // The self-hosting build adds Home plugin and offline bootstraps.
+        // A standalone loopback editor has neither a Supervisor nor a Home.
+        const html = (await readFile(f, "utf8"))
+          .replace(/<meta name="(?:pside-host|psibase-plugins|pside-offline-version)" [^>]+>/g, "")
+          .replace('<script type="module" src="offline-panel.mjs"></script>', "");
+        res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-cache" });
+        return res.end(html);
+      }
+      const compressed = stored !== p;
+      const sendEncoded = compressed && /(?:^|,)\s*br\s*(?:,|$)/i.test(req.headers["accept-encoding"] || "");
       res.writeHead(200, {
         "Content-Type": mime[p.split(".").pop()] || "application/octet-stream",
-        "Content-Length": info.size,
+        ...(!compressed || sendEncoded ? { "Content-Length": info.size } : {}),
+        ...(compressed ? { Vary: "Accept-Encoding" } : {}),
+        ...(sendEncoded ? { "Content-Encoding": "br" } : {}),
         "Cache-Control": "no-cache",
       });
-      createReadStream(f)
-        .on("error", () => res.destroy())
-        .pipe(res);
+      if (compressed && !sendEncoded)
+        await pipeline(createReadStream(f), createBrotliDecompress(), res);
+      else await pipeline(createReadStream(f), res);
     } catch (e) {
       if (!res.headersSent)
         send(e.code === "ENOENT" ? 404 : 400, {

@@ -12,6 +12,7 @@ import type { DeviceStatus, Fixture, Step, WireEvent } from "./user-scenario.mjs
 
 type Start = {
   transport?: "pssz";
+  bytes?: "binary";
   account: string;
   actor: string;
   user: string;
@@ -590,6 +591,7 @@ export async function runUsers(
         config: {
           account: s.app,
           transport: s.transport,
+          bytes: s.bytes,
           actor: c.actor,
           fixture: s.fixtures && own(s.fixtures, c.actor) ? s.fixtures[c.actor] : undefined,
           user,

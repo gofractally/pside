@@ -316,6 +316,7 @@ export async function createLab(
 // exactly the same broker, carrier, local tables and transaction restrictions.
 export function openPage({
   transport = "",
+  bytes: byteMode = "",
   account, user, session, chain, mods, meter = new DataMeter(),
   publishCounts = () => {}, raw, localEvents, commit, block, send, log,
   tables, appKeys, home = false, onPluginLoad = (_name) => {}, onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
@@ -482,7 +483,7 @@ export function openPage({
         else if (p.kind === "event") {
           if (typed) {
             getSchema().then(codec => {
-              if (!ended) onEvent(p.name, codec.event(p.name, p.packed), p.block);
+              if (!ended) onEvent(p.name, codec.event(p.name, p.packed, byteMode === "binary"), p.block);
             }).catch(e => log("Packed event failed · " + human(e)));
           } else onEvent?.(p.name, JSON.parse(p.json), p.block);
         } else if (p.kind === "reply") {
@@ -616,7 +617,7 @@ export function openPage({
               const codec = await getSchema();
               if (ended) return;
               const args = codec.encode(m.method, m.args ?? {});
-              pendingCalls.set(m.id, {method: m.method, binary: binaryArguments(m.args), codec});
+              pendingCalls.set(m.id, {method: m.method, binary: byteMode === "binary" || binaryArguments(m.args), codec});
               route("call", {id: m.id, method: m.method, args});
               return;
             }

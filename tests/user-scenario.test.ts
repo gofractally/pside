@@ -439,3 +439,9 @@ test("packed clients and Home-only permissions are explicit fixture choices", ()
   for (const key of ["mentions","mentionNotices","mentionAlerts","activeNotices","noticeCount"])
     assert.throws(() => run({...setup,steps:[{as:"bob", background:{[key]:-1}}]}),/background/);
 });
+
+test("binary page bytes require the packed plugin transport", () => {
+  assert.equal(run({ transport: "pssz", bytes: "binary" }).bytes, "binary");
+  assert.throws(() => run({ bytes: "binary" }), /require PSSZ/);
+  assert.throws(() => run({ transport: "pssz", bytes: "text" }), /require PSSZ/);
+});

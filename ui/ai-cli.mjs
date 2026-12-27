@@ -1,5 +1,6 @@
 // Same project, catalog, constrained operations and checks as the editor. No shell.
 import { parseArgs } from "node:util";
+import { auditDraft, auditMessage } from "./ai-audit.mjs";
 import { dirname, resolve, sep } from "node:path";
 import { realpath } from "node:fs/promises";
 import { gitReads } from "./ai-git.mjs";
@@ -9,6 +10,7 @@ import { checkPinned, toolchain } from "./pinned.mjs";
 import { askStudio } from "./ai-local.mjs";
 import {
   workspaceIndex,
+  changed,
   compileScope,
   projectTool,
   agentContext,
@@ -82,9 +84,14 @@ function parse(argv) {
   const { values: v, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: Object.fromEntries(names.map((k) => [k, { type: "string" }])),
+    options: {
+      ...Object.fromEntries(names.map((k) => [k, { type: "string" }])),
+      "migrate-deployed": { type: "boolean" },
+    },
   });
   const tool = (v.tool = v.tool?.replace(/^git-/, "git "));
+  if (v["migrate-deployed"] && (!v.project || (tool && tool !== "apply_patch")))
+    throw Error("Use --migrate-deployed only with --project DIR to migrate confirmed deployed records.");
   if (v.ref !== undefined && !["git log", "git show"].includes(tool))
     throw Error("Use --ref with git-log or git-show.");
   if ((v.from !== undefined || v.to !== undefined) && tool !== "git diff")
@@ -279,6 +286,9 @@ export async function main(argv) {
   if (v.tool === "apply_patch") {
     const draft = applyPatch(project, v.query);
     if (!draft.has("pside.json")) throw Error("Keep the project manifest.");
+    const audit = await auditDraft(project, draft, changed(project, draft), signal, v["migrate-deployed"]);
+    if (audit.blocking) throw Error(auditMessage(audit));
+    if (audit.count || audit.skipped) log(auditMessage(audit));
     await createTree(resolve(v.output), draft);
     return output({ message: "Patched a new draft.", output: v.output });
   }
@@ -330,7 +340,7 @@ export async function main(argv) {
   const lab = nodeChain(log);
   index.debug = createDebugger(log, spawnDebugWorker);
   index.chain = (tree, input, signal) => lab.run(tree, input, signal);
-  const context = agentContext(project, positionals.join(" "), index);
+  const context = agentContext(project, positionals.join(" "), index, [], "", v["migrate-deployed"]);
   const model = v.model ?? "studio";
   let ask = askStudio;
   if (model !== "studio") {
@@ -381,6 +391,7 @@ export async function main(argv) {
     project: r.title,
     output: r.tree !== project ? v.output : undefined,
     report: r.report,
+    audit: r.audit,
     network: index.status,
     git: git.changed ? git.session() : undefined,
   });

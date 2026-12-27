@@ -1,1 +1,10 @@
-{"entry":"tests/web.ts"}
+{
+  "entry": "tests/web.ts",
+  "imports": {
+    "../ui/audit-cli.mjs": "ui/audit-cli.mts",
+    "./audit-project.mjs": "ui/audit-project.mts",
+    "./ai-audit.mjs": "ui/ai-audit.mts",
+    "../ui/ai-audit.mjs": "ui/ai-audit.mts",
+    "../ui/audit-project.mjs": "ui/audit-project.mts"
+  }
+}
