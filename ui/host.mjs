@@ -265,6 +265,8 @@ export async function serve(opts) {
     srv.once("error", j).listen(Number(opts.port ?? 4184), "127.0.0.1", r),
   );
   origin = "http://127.0.0.1:" + srv.address().port;
+  // Embedded test hosts reserve stdout for the machine-readable report.
+  if (opts.quiet && !active && !ai) return srv;
   console.log("PsiDE  " + origin + "/");
   if (ai)
     console.log(
