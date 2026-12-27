@@ -63,6 +63,7 @@ const result = await esbuild.build({
           const name = relative(platform, path).split(sep).join("/");
           if (
             name !== entry &&
+            name !== "packages/shared-ui/lib/account-form.ts" &&
             !(name.startsWith(root + "src/host/") && name.endsWith(".ts"))
           )
             throw Error("Unexpected device runtime dependency " + name);
