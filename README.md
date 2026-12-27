@@ -36,6 +36,8 @@ Compare the same user actions on the same starting state. Check the first load s
 
 ### Catch Wasm size regressions
 
+[Build profiles and SDK checks](docs/release-profiles.md) explains which code each compiler invocation optimizes and how to compare two kits.
+
 Choose **Build** or run `clpsi pside build . --sdk /path/to/ide --out ../release`. The build log reports the raw bytes of each emitted `.wasm` file and their total, even on a cache hit. It excludes source snapshots, embedded JavaScript payloads and compressed assets. Use the same source and build profile when comparing two SDKs.
 
 To guard a release, commit a `wasm-size.json` beside `pside.json`. Set limits in bytes using the paths from a reviewed build. For example, limit the client plugin to 3,300,000 bytes and all modules together to 5,000,000 bytes.
