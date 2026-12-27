@@ -35,7 +35,7 @@ bash tools/test-publication.sh /path/to/psibase "$(mktemp -d)"
 PSIDE_SDK=/path/to/PsiDE/ide node --test tools/deploy.test.mjs
 ```
 
-The first command builds the four client plugins and the real Wasm broker. It runs Rust tests and a common set of Node and browser cases. The browsers also invoke Supervisor’s transaction packing and signing checks. An in-memory host supplies the session, conditional storage, Files answers, user choices and submission receipts. These tests use no wallet. The second command exercises the native action builder, stored code hashes and error handling with a simulated CLI.
+The first command builds the four client plugins and the real Wasm broker. It tests the live sandbox, compiles the debugger variant and runs shared Node and browser cases. The browsers also invoke Supervisor’s transaction packing and signing checks. An in-memory host supplies the session, conditional storage, Files answers, user choices and submission receipts. These tests use no wallet. The second command exercises the native action builder, stored code hashes and error handling with a simulated CLI.
 
 In a configured Psibase build with matching service packages, run the signed rollback tests separately.
 

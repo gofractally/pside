@@ -19,7 +19,9 @@ python3 "$tools/next-client.py" "$platform" "$work/compiler"
     # Resolve local path dependencies in the scratch copy of Cargo.lock.
     cargo metadata --format-version=1 --filter-platform "$host" >/dev/null
     cargo test --locked --target "$host" -p pside-client-plugin
+    cargo test --locked --target "$host" -p pside-test-chain --features live
     cargo build --locked --target wasm32-wasip1 -p pside-client-plugin
+    cargo build --locked --target wasm32-wasip1 -p pside-test-chain --features debug-hooks
 )
 (
     cd "$platform/packages/user"
