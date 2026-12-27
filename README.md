@@ -34,6 +34,21 @@ Run a project in the local Home preview. Open **Data efficiency** to inspect the
 
 Compare the same user actions on the same starting state. Check the first load separately from a warm subscription. A refused transaction may still perform reads. Transaction bytes include action arguments. Proofs, schema responses, PQL bodies, UI and history events, plugin deliveries and live answers are shown separately. Adding these stages together double-counts data. Row writes count the value bytes sent to the database before compression. Equal offsets are a clue to large rewrites, and identical answers can accompany legitimate pending and confirmed updates. The optional gzip number compares compiled service modules only. Disk usage depends on the node's storage engine.
 
+### Catch Wasm size regressions
+
+Choose **Build** or run `clpsi pside build . --sdk /path/to/ide --out ../release`. The build log reports the raw bytes of each emitted `.wasm` file and their total, even on a cache hit. It excludes source snapshots, embedded JavaScript payloads and compressed assets. Use the same source and build profile when comparing two SDKs.
+
+To guard a release, commit a `wasm-size.json` beside `pside.json`. Set limits in bytes using the paths from a reviewed build. For example, limit the client plugin to 3,300,000 bytes and all modules together to 5,000,000 bytes.
+
+```json
+{
+  "total": 5000000,
+  "artifacts": { "client/client-plugin.wasm": 3300000 }
+}
+```
+
+Use either limit or both. Each listed file must exist. The total includes new and unlisted modules. The build fails before export if a limit is exceeded, a named module is missing or the budget is invalid. PsiDE never raises these limits automatically. Raise one in code review when a deliberate increase is justified.
+
 ## Using PsiDE
 
 - [Start a project, test it and publish to the App Store](https://github.com/gofractally/psibase/blob/8874727ab8c0ba5925a73fbfea8ea48741cbd26e/packages/user/PsiDE/ide/README.md)

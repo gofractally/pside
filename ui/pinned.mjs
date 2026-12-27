@@ -1,5 +1,6 @@
 // The installed SDK is the only build environment. Never select executable
 // code from a project or from a publisher-supplied bundle.
+import { wasmSizeCheck } from "./wasm-size.mjs";
 import * as base from "./provenance.mjs";
 export { recordText } from "./provenance.mjs";
 
@@ -34,7 +35,7 @@ export async function record(files, ...args) {
   return { ...await base.record(files, ...args), profile:profile(files) };
 }
 
-export function toolchain(files) {
+function installedToolchain(files) {
   const kind = packageProfile(files);
   if (!kind) return import("./verify.mjs");
   const installed = kind === "units"
@@ -51,4 +52,19 @@ export function toolchain(files) {
       return kit.verifyBundle(kit.withSource(source, snapshot), log);
     },
   }));
+}
+
+// Evaluate release budgets exactly once, after companion services and cached
+// artifacts are linked. Verification still compares every byte independently.
+export async function toolchain(files) {
+  const kit = await installedToolchain(files);
+  return {
+    ...kit,
+    async buildWithArtifacts(source, log = () => {}, ...args) {
+      const check = wasmSizeCheck(source);
+      const built = await kit.buildWithArtifacts(source, log, ...args);
+      check(built.files, log);
+      return built;
+    },
+  };
 }
