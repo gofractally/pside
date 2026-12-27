@@ -62,6 +62,8 @@ const result = await esbuild.build({
           const name = relative(platform, path).split(sep).join("/");
           if (
             name !== entry &&
+            name !== "packages/user/Home/ui/src/peer-schema-codec.ts" &&
+            name !== "packages/user/Home/ui/src/peer-privacy.ts" &&
             name !== "packages/shared-ui/lib/account-form.ts" &&
             !(name.startsWith(root + "src/host/") && name.endsWith(".ts"))
           )
@@ -95,8 +97,8 @@ if (
   result.outputFiles.length !== 1 ||
   imports.size !== sdk.size ||
   [...sdk.values()].some((path) => !imports.has(path)) ||
-  !["createDeviceClient", "createDeviceLab"].every((name) =>
-    module.exports.includes(name),
+  !["createDeviceClient", "createDeviceLab", "createBackgroundClient", "peerTransportSchema"].every(
+    (name) => module.exports.includes(name),
   )
 )
   throw Error("Unexpected device module interface or SDK imports.");

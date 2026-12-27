@@ -175,3 +175,52 @@ Regenerate the two platform modules with esbuild 0.28.2 from a clean gofractally
 node tools/build-peer-home.mjs /path/to/psibase ui/peer-home.mjs ui/peer-dock.mts
 git diff -- ui/peer-home.mjs ui/peer-dock.mts
 ```
+
+## Test an app with only Home open
+
+Use the Mail project's `tests/attachments.users.json` to exercise this path. Select
+it in **Tests** or run the following in the Mail checkout.
+
+```sh
+clpsi pside test . --sdk "$PSIDE_SDK" --browser chromium --suite tests/attachments.users.json
+clpsi pside test . --sdk "$PSIDE_SDK" --browser webkit --suite tests/attachments.users.json
+```
+
+Start with a `home: true` scenario and a device map. Add a `background` section
+like this one. The keys are device aliases. Entries in contact and block lists
+are account names. A permission on one device does not grant it to another.
+
+```json
+{
+  "users": ["alice", "bob", "carol"],
+  "devices": {"alice": "alice", "bob": "bob", "carol": "carol"},
+  "home": true,
+  "background": {
+    "enabled": ["alice", "bob", "carol"],
+    "contacts": {"alice": ["bob"], "bob": ["alice"], "carol": []},
+    "receipts": ["bob"],
+    "muted": [],
+    "blocked": {}
+  }
+}
+```
+
+Prepare an outbox using a device-local fixture or normal calls. A background step
+waits for the specified counters. For example, use
+`{"as":"bob","background":{"received":1,"notified":1,"pageOpen":false}}`
+before opening Bob's page. Check delivery on Alice, then check Carol's counters,
+inbound introductions and inbox. Assert absence after a positive delivery barrier.
+An initial zero on its own cannot prove isolation. After an explicit read, test
+the receipt on Alice. For a binary result, the `$` key in an expectation compares
+the entire returned value. Reports shorten long labels, while comparing every byte.
+
+Each device has a separate plugin instance, storage and session. The runner uses
+Home's audience rules, Supervisor's session and transport, disposable authenticated
+introductions and real browser WebRTC. The host supplies test permission decisions
+in place of clicking the Settings UI. It can load a plugin without opening the app.
+The ledger and introduction provider do not carry attachment bytes. The test starts
+with a sealed queued transfer, so it does not require a production account, live
+Vault, internet route or deployed site. The command runs the same browser test
+engine as the IDE. Use a matching broker, live host and device runtime when rebuilding
+the SDK. The test runtime builder verifies its source files against the platform
+commit unless explicitly run in development mode.

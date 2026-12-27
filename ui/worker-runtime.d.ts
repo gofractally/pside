@@ -38,3 +38,31 @@ declare module "*/sdk/device-sync.mjs" {
     close(): void;
   }>;
 }
+
+declare module "*/sdk/device-sync.mjs" {
+  export function peerTransportSchema(): Uint8Array;
+  export function createBackgroundClient(config: {
+    user: string;
+    app: string;
+    port: {
+      present(): Promise<void>;
+      absent(): void;
+      instance(): Promise<string>;
+      send(account: string, bytes: Uint8Array, instance?: string): Promise<void>;
+      onMessage(f: (data: { from: string; instance: string; data: Uint8Array }) => void): () => void;
+    };
+    enabled: boolean;
+    contacts: readonly string[];
+    blocked: readonly string[];
+    receipts: boolean;
+    muted: boolean;
+    invoke(app: string, method: string, payload: Uint8Array): Promise<Uint8Array>;
+    error(reason: unknown): void;
+  }): {
+    online(value: boolean): void;
+    start(): void;
+    flush(): void;
+    close(): void;
+    readonly stats: Readonly<Record<string, number>>;
+  };
+}

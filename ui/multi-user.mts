@@ -43,14 +43,20 @@ const encode = (s: string) => new TextEncoder().encode(s);
 const own = (v: unknown, k: string) => v !== null && typeof v === "object" && Object.hasOwn(v, k);
 // This function runs in a fresh dedicated worker, including its own JS globals.
 // Each client instantiates the broker and plugins with private memories.
-export function serveUser(port: MessagePort, frame?: MessagePort, device?: MessagePort) {
+export function serveUser(
+  port: MessagePort,
+  frame?: MessagePort,
+  device?: MessagePort,
+  background?: MessagePort,
+) {
   required(!!frame, "Missing client frame");
   const ui = frame;
   let dispatch: (request: { id: number }) => void;
   const events = new Map<number, { name: string; value: unknown }>();
   let eventId = 0;
   let shared:
-    Awaited<ReturnType<typeof import("./sdk/device-sync.mjs").createDeviceClient>> | undefined;
+    | Awaited<ReturnType<typeof import("./sdk/device-sync.mjs").createDeviceClient>>
+    | undefined;
   let closeApp: () => void, seed: () => Promise<void>;
   let page: ReturnType<typeof openPage> | undefined, sink: Sink | undefined;
   let seq = 0,
@@ -194,12 +200,53 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
         },
       });
     if (!device) page = create();
+    if (fixture?.local?.length) {
+      required(
+        !!shared &&
+          (await shared.tables.apply(
+            account,
+            fixture.local.map(({ table, key, value }) => ({
+              table,
+              key: fromHex(key),
+              value: fromHex(value),
+              check: true,
+              expect: null,
+            })),
+          )),
+        "Local fixture write failed",
+      );
+    }
+    if (background) {
+      required(!!device, "Background callbacks need Home");
+      background.onmessage = async ({ data: m }) => {
+        try {
+          if (
+            !Number.isSafeInteger(m.id) ||
+            typeof m.method !== "string" ||
+            !(m.body instanceof Uint8Array)
+          )
+            throw Error("Bad host callback");
+          page ??= create();
+          const body = await page.peerCall(m.method, m.body);
+          background.postMessage({ id: m.id, body });
+        } catch (e) {
+          background.postMessage({ id: m.id, error: human(e) });
+        }
+      };
+      background.postMessage({ start: true });
+    }
     seed = async () => {
       required(!!shared && !!fixture?.rows?.length && !page, "Seed only a closed app");
       required(
         await shared.tables.apply(
           account,
-          fixture.rows.map(({ table, key, value }) => ({ table, key: fromHex(key), value: fromHex(value), check: true, expect: null })),
+          fixture.rows.map(({ table, key, value }) => ({
+            table,
+            key: fromHex(key),
+            value: fromHex(value),
+            check: true,
+            expect: null,
+          })),
         ),
         "Fixture row already exists",
       );
@@ -208,6 +255,7 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
       required(!!device && !!page && active === undefined, "No idle app to close");
       page.close();
       page = undefined;
+      background?.postMessage({ page: false });
       required(!subscriptions.size, "App subscriptions survived close");
     };
     // Only expose this page's call interface. Identity, session, the ledger,
@@ -224,6 +272,7 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
           );
           required(active !== undefined || !device, "No Home app request");
           page ??= create();
+          background?.postMessage({ page: true });
           await page.handle({
             type: "call",
             session: config.session,
@@ -238,6 +287,7 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
           port.postMessage({ op: "event", ...event });
         } else if (m.op === "result") {
           required(active !== undefined && active === m.id, "Unsolicited frame result");
+          background?.postMessage({ flush: true });
           port.postMessage({
             op: "page",
             message: { type: "reply", id: active, value: m.value, error: m.error },
@@ -299,6 +349,7 @@ function stepLabel(step: Step) {
   if (step.seed) return actor + "Seed shared rows";
   if (step.closeApp) return actor + "Close app, keep Home open";
   if (step.status) return actor + "Home sync";
+  if (step.background) return actor + "Home WebRTC";
   if (step.online !== undefined) return actor + (step.online ? "Reconnect" : "Disconnect");
   if (step.introductions !== undefined) return actor + "inbound introductions";
   return actor + (step.frame ?? step.call ?? step.event ?? step.deliveries + " deliveries");
@@ -307,7 +358,7 @@ function expected(value: unknown, fields: Step["expect"]) {
   if (fields === null) return required(value === null, "Expected null");
   for (const [path, want] of Object.entries(fields ?? {})) {
     let got = value;
-    for (const key of path.split(".")) {
+    for (const key of path === "$" ? [] : path.split(".")) {
       required(own(got, key), "Missing field " + path);
       got = (got as Record<string, unknown>)[key];
     }
@@ -562,7 +613,14 @@ export async function runUsers(
       const label = stepLabel(step);
       let name = label;
       try {
-        if (step.status || step.online !== undefined) {
+        if (step.background) {
+          await observePeers(label, false, step);
+          name +=
+            " · " +
+            Object.entries(step.background)
+              .map(([k, v]) => k + " = " + v)
+              .join(", ");
+        } else if (step.status || step.online !== undefined) {
           const stats = await observePeers(label, false, step);
           if (step.status) {
             const client = clients.find((client) => client.actor === step.as)!;
@@ -664,7 +722,14 @@ export async function runUsers(
           name +=
             " · " +
             Object.entries(step.expect)
-              .map(([k, v]) => k + " = " + String(v))
+              .map(
+                ([k, v]) =>
+                  k +
+                  " = " +
+                  (typeof v === "string" && v.length > 100
+                    ? v.length + " characters verified"
+                    : String(v)),
+              )
               .join(", ");
         results.push({ name, ok: true });
       } catch (e) {

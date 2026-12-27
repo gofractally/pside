@@ -10,6 +10,7 @@ export function runChain(script, signal, users) {
       new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
     const worker = startWorker();
     const workers = [worker];
+    let background;
     let stopped = false,
       intro,
       lab;
@@ -18,6 +19,7 @@ export function runChain(script, signal, users) {
       if (stopped) return;
       stopped = true;
       for (const close of dispose) close();
+      background?.close();
       lab?.close();
       intro?.close();
       for (const w of workers) w.terminate();
@@ -36,7 +38,7 @@ export function runChain(script, signal, users) {
     worker.onmessage = ({ data }) => {
       if (data.chainReport === undefined && !data.error) return;
       if (intro && data.chainReport) {
-        data.chainReport.peer = intro.stats();
+        data.chainReport.peer = background?.report() ?? intro.stats();
       }
       stop();
       if (data.error) reject(Error(data.error));
@@ -84,6 +86,14 @@ export function runChain(script, signal, users) {
           openIntro: intro.openIntro,
         });
       }
+      if (scenario.background) {
+        const { createPeerLab } = await import("./background-lab.mjs");
+        background = await createPeerLab(scenario);
+        if (stopped) {
+          background.close();
+          return;
+        }
+      }
       if (intro) {
         if (stopped) {
           lab?.close();
@@ -94,10 +104,18 @@ export function runChain(script, signal, users) {
         port1.onmessage = async ({ data }) => {
           try {
             if (data.ready) await intro.ready();
-            const status = data.device
-              ? await intro.inspect(lab, data.device)
-              : undefined;
-            port1.postMessage({ stats: { ...intro.stats(), status } });
+            if (data.device?.background) await background.check(data.device);
+            if (typeof data.device?.online === "boolean")
+              background?.online(data.device.as, data.device.online);
+            const status =
+              data.device && !data.device.background
+                ? await intro.inspect(lab, data.device)
+                : undefined;
+            const stats = intro.stats();
+            if (background)
+              for (const [actor, n] of Object.entries(background.inbound()))
+                stats.inbound[actor] = (stats.inbound[actor] ?? 0) + n;
+            port1.postMessage({ stats: { ...stats, status } });
           } catch (error) {
             port1.postMessage({ error: String(error) });
           }
@@ -130,8 +148,10 @@ export function runChain(script, signal, users) {
           userDevice = sync.port2;
           transfer.push(userDevice);
         }
+        const userBackground = background?.bind(user);
+        if (userBackground) transfer.push(userBackground);
         client.postMessage(
-          { userClient: port2, userFrame: ui.port2, userDevice },
+          { userClient: port2, userFrame: ui.port2, userDevice, userBackground },
           transfer,
         );
         return port1;

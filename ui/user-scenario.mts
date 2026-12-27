@@ -9,6 +9,12 @@ export type Step = {
   closeApp?: true;
   seed?: true;
   status?: Partial<DeviceStatus>;
+  background?: Partial<
+    Record<
+      "received" | "notified" | "delivered" | "reads" | "offers" | "requests" | "bytes",
+      number
+    > & { pageOpen: boolean }
+  >;
   frame?: string;
   presented?: boolean;
   introductions?: number;
@@ -31,6 +37,7 @@ export type DeviceStatus = {
 // Test data only. Opaque PSSZ rows and captured, disposable Vault answers
 // are scoped to one actor and the project, never another app or a real Vault.
 export type Fixture = {
+  local?: { table: string; key: string; value: string }[];
   rows?: { table: string; key: string; value: string }[];
   pub?: { label: string; value: string }[];
   decap?: {
@@ -46,6 +53,13 @@ export type Scenario = {
   users: string[];
   devices?: Record<string, string>;
   home?: boolean;
+  background?: {
+    contacts: Record<string, string[]>;
+    enabled: string[];
+    receipts?: string[];
+    muted?: string[];
+    blocked?: Record<string, string[]>;
+  };
   frame?: {
     entry: string;
     schema: string;
@@ -78,7 +92,7 @@ function fields(v: unknown, keys: string[], where: string) {
     required(keys.includes(key), "Unknown field " + key + " in " + where);
 }
 function checkFixture(f: Fixture) {
-  fields(f, ["rows", "pub", "decap"], "fixture");
+  fields(f, ["local", "rows", "pub", "decap"], "fixture");
   const hex = (v: unknown, min: number, max = min) =>
     typeof v === "string" &&
     v.length >= min * 2 &&
@@ -90,6 +104,22 @@ function checkFixture(f: Fixture) {
     required(Array.isArray(v) && v.length > 0 && v.length <= 256, "Invalid fixture count");
   let size = 0;
   const seen = new Set<string>();
+  for (const { table, key, value } of f.local ?? []) {
+    required(
+      typeof table === "string" &&
+        /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(table) &&
+        hex(key, 0, 512) &&
+        hex(value, 0, 2097152),
+      "Invalid local fixture",
+    );
+    const id = table + "/" + key.toLowerCase();
+    required(
+      !seen.has(id) && (size += value.length) <= 8388608,
+      "Duplicate or oversized local fixture",
+    );
+    seen.add(id);
+  }
+  for (const row of f.local ?? []) fields(row, ["table", "key", "value"], "local row");
   for (const { table, key, value } of f.rows ?? []) {
     required(
       typeof table === "string" &&
@@ -145,7 +175,19 @@ export function readScenario(script: string): Scenario {
   const s: Scenario = JSON.parse(script);
   fields(
     s,
-    ["app", "users", "steps", "plugin", "services", "sync", "frame", "devices", "home", "fixtures"],
+    [
+      "app",
+      "users",
+      "steps",
+      "plugin",
+      "services",
+      "sync",
+      "frame",
+      "devices",
+      "home",
+      "background",
+      "fixtures",
+    ],
     "scenario",
   );
   required(
@@ -180,6 +222,33 @@ export function readScenario(script: string): Scenario {
     !s.home || !s.sync,
     "A Home-only session starts without a plugin. Use a status step instead of a page sync event.",
   );
+  if (s.background !== undefined) {
+    const b = s.background;
+    fields(b, ["enabled", "contacts", "receipts", "muted", "blocked"], "background");
+    required(!!s.home, "Background callbacks require Home");
+    for (const names of [b.enabled, b.receipts ?? [], b.muted ?? []])
+      required(
+        Array.isArray(names) &&
+          new Set(names).size === names.length &&
+          names.every((n) => s.users.includes(n)),
+        "Invalid background permissions",
+      );
+    for (const map of [b.contacts, b.blocked ?? {}]) {
+      fields(map, s.users, "background audience");
+      for (const names of Object.values(map))
+        required(
+          Array.isArray(names) &&
+            new Set(names).size === names.length &&
+            names.every((n) => Object.values(s.devices!).includes(n)),
+          "Unknown peer",
+        );
+      if (map === b.contacts)
+        required(
+          s.users.every((actor) => Array.isArray(map[actor])),
+          "Each actor needs a contact list",
+        );
+    }
+  }
   if (s.fixtures !== undefined) {
     required(!!s.home, "Fixtures require Home test devices");
     fields(s.fixtures, s.users, "fixtures");
@@ -269,6 +338,25 @@ export function readScenario(script: string): Scenario {
     if (step.online !== undefined) {
       fields(step, ["as", "online"], where);
       required(!!s.home && typeof step.online === "boolean", "Invalid Home connection in " + where);
+      continue;
+    }
+    if (step.background !== undefined) {
+      fields(step, ["as", "background"], where);
+      fields(
+        step.background,
+        ["received", "notified", "delivered", "reads", "pageOpen", "offers", "requests", "bytes"],
+        where,
+      );
+      required(
+        !!s.background &&
+          Object.keys(step.background).length > 0 &&
+          Object.entries(step.background).every(([k, v]) =>
+            k === "pageOpen"
+              ? typeof v === "boolean"
+              : typeof v === "number" && v >= 0 && Number.isSafeInteger(v),
+          ),
+        "Invalid background check",
+      );
       continue;
     }
     if (step.status !== undefined) {

@@ -334,3 +334,39 @@ test("a test key mismatch refuses the whole batch without returning any captured
       /^Error: (Unexpected fixture (app|key)|Missing test (public key|box)|Unsupported test key request)$/,
     );
 });
+
+test("Home background permissions belong to actors and audiences name known accounts", () => {
+  const permissions = {
+    enabled: ["mac", "phone"],
+    receipts: ["phone"],
+    muted: ["mac"],
+    contacts: { mac: ["carol"], phone: ["carol"], carol: [] },
+    blocked: { phone: ["carol"] },
+  };
+  const steps = [{ as: "phone", background: { received: 0, notified: 0, pageOpen: false } }];
+  assert.deepEqual(run({ ...deviceTest, background: permissions, steps }).steps, steps);
+  assert.throws(() => run({ steps }));
+  assert.throws(() => run({ background: permissions, steps }));
+  for (const change of [
+    { enabled: ["alice"] },
+    { enabled: ["mac", "mac"] },
+    { contacts: { mac: [] } },
+    { muted: ["alice"] },
+    { receipts: ["mallory"] },
+    { blocked: { phone: ["mac"] } },
+    { bypass: true },
+  ])
+    assert.throws(() => run({ ...deviceTest, background: { ...permissions, ...change }, steps }));
+  for (const check of [
+    {},
+    { pageOpen: 1 },
+    { received: -1 },
+    { received: 1.2 },
+    { receipts: 0 },
+    { read: true },
+  ]) {
+    assert.throws(() =>
+      run({ ...deviceTest, background: permissions, steps: [{ as: "mac", background: check }] }),
+    );
+  }
+});

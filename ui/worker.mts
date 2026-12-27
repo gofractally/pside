@@ -47,10 +47,11 @@ export interface WorkerRequest {
   withServices?: boolean;
   userFrame?: MessagePort;
   userDevice?: MessagePort;
+  userBackground?: MessagePort;
   peerControl?: MessagePort;
   userClient?: MessagePort;
   userPorts?: MessagePort[];
-  compileTests?: {discover?: boolean; artifacts?: SourceFiles};
+  compileTests?: { discover?: boolean; artifacts?: SourceFiles };
   script?: string | null;
   clean?: boolean;
   clearCache?: boolean;
@@ -186,7 +187,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     if (e.data.userClient) {
       const { serveUser } = await import("./multi-user.mjs");
-      serveUser(e.data.userClient, e.data.userFrame, e.data.userDevice);
+      serveUser(e.data.userClient, e.data.userFrame, e.data.userDevice, e.data.userBackground);
       return;
     }
     if (e.data.userPorts) {

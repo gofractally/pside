@@ -508,6 +508,10 @@ export function openPage({
     // probe. A sibling can deliver rows before the app has ever run here.
     if (!home) route("open");
     const active = {
+      peerCall(method, body) {
+        if (!home || ended) throw Error("Inactive test Home");
+        return host.peerCall(account, method, body);
+      },
       sharedChanged(app, names, keys) {
         return host.sharedChanged(app, names, keys);
       },
