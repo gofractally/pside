@@ -1,6 +1,7 @@
 // All state belongs to this editor. No project, test frame or console receives
 // a reference to the debugger or can direct a source jump.
 import { projectInfo } from "./app-view.mjs";
+import { debugTargets, selectDebugTarget } from "./debug-compile.mjs";
 
 const $ = (id) => document.getElementById("debug-" + id);
 const decode = (data) => new TextDecoder().decode(data);
@@ -60,12 +61,21 @@ function exampleCalls(files) {
     return [];
   }
 }
+function apiSource(files) {
+  const path = [...files.keys()].find((p) => /^shared\/.*_api\.rs$/.test(p));
+  if (path) return path;
+  const units = JSON.parse(decode(files.get("pside.json"))).units;
+  const plugin = units?.find((u) => u.role === "plugin");
+  const api = units?.find((u) => u.role === "library" &&
+    u.name === plugin?.name.replace(/-plugin$/, "-api"));
+  if (api) return api.root + "/src/lib.rs";
+}
 function suggestions(files, source, chain) {
-  const path = chain
-    ? [...files.keys()].find((p) => /^shared\/.*_api\.rs$/.test(p))
-    : source;
+  const path = chain ? apiSource(files) : source;
   if (!path || !files.has(path)) return [];
-  const src = decode(files.get(path));
+  const text = decode(files.get(path));
+  const start = chain ? text.search(/\binterface!\s*\{/) : -1;
+  const src = start >= 0 ? text.slice(start) : text;
   const pattern = chain
     ? /\bfn\s+(\w+)\s*\(([^()]*)\)/g
     : path.endsWith(".rs")
@@ -130,6 +140,7 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
   const numbers = document.getElementById("numbers");
   let owner,
     paths = [],
+    units = [],
     targets = [],
     chain = false,
     methods = [],
@@ -207,6 +218,13 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
   function target(path, keep = false) {
     if (!targets.includes(path)) return;
     $("source").value = path;
+    const previous = chain;
+    chain = selectDebugTarget(units, path).role !== "module";
+    $("chain-fields").hidden = !chain;
+    if (previous !== chain) {
+      keep = false;
+      $("kind").value = "call";
+    }
     methods = suggestions(current().files, path, chain);
     $("methods").replaceChildren(
       ...methods.map((m) => new Option(m.params, m.name)),
@@ -229,7 +247,8 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
     const plugin = path?.startsWith("client/")
       ? targets.find((p) => p.startsWith("client/"))
       : null;
-    const chosen = targets.includes(path) ? path : (plugin ?? targets[0]);
+    const chosen = selectDebugTarget(units, path ?? "")?.source ?? plugin ??
+      units.find((u) => u.role === "plugin" && u.source.startsWith("rust/"))?.source ?? targets[0];
     target(chosen);
     if (chosen && !path) reveal(chosen, 1);
   }
@@ -240,8 +259,7 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
       owner = key;
       points = restorePoints();
     }
-    const { entry, service, parts } = projectInfo(files);
-    chain = Boolean(service);
+    const { service, parts } = projectInfo(files);
     const inactive = parts
       .filter((p) => p.role === "service" && p !== service)
       .map((p) => p.source);
@@ -251,16 +269,19 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
           native(path) && !inactive.includes(path) && !path.startsWith("cli/"),
       )
       .sort();
-    const units = parts
-      .filter((p) => ["plugin", "query", "verify"].includes(p.role))
-      .map((p) => p.source);
-    targets = [entry, ...units].filter((p) => paths.includes(p));
-    if (!targets.length) targets = paths;
+    // A project manifest can be incomplete while editing. Keep source
+    // breakpoints but only offer real, executable debugger entry points.
+    try {
+      units = debugTargets(files).filter((u) => paths.includes(u.source));
+    } catch {
+      units = [];
+    }
+    targets = units.map((u) => u.source);
     const before = points.length;
     points = points.filter((p) => files.has(p.path));
     if (before !== points.length) savePoints();
-    $("open").hidden = !paths.length;
-    if (!paths.length) close();
+    $("open").hidden = !targets.length;
+    if (!targets.length) close();
     else if (
       visible() &&
       (!targets.includes($("source").value) ||
@@ -325,9 +346,11 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
   }
   // Instrument one compilation unit per launch. Keep other units' points
   // for later, without skipping entry because of an unrelated breakpoint.
-  const enabled = ({ path }) =>
-    paths.includes(path) &&
-    (!targets.includes(path) || path === $("source").value);
+  const enabled = ({ path }) => {
+    const selected = selectDebugTarget(units, path);
+    return paths.includes(path) &&
+      (!selected || path.startsWith("shared/") || selected.source === $("source").value);
+  };
   function marks() {
     gutter();
     if (!visible()) return;
@@ -374,14 +397,16 @@ export function attachDebugger({ current, reveal, showCode, say, vim }) {
     savePoints();
     if (!visible()) open();
     else {
+      const selected = selectDebugTarget(units, path);
       if (
         i < 0 &&
         !paused &&
         !operation &&
-        targets.includes(path) &&
-        path !== $("source").value
+        selected &&
+        !path.startsWith("shared/") &&
+        selected.source !== $("source").value
       ) {
-        target(path, true);
+        target(selected.source, true);
         resolved = [];
       }
       marks();

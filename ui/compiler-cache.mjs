@@ -14,7 +14,7 @@ const address = (id) =>
   Uint8Array.from(id.match(/../g), (s) => parseInt(s, 16));
 
 export async function compilerCache(
-  { sdk, clearCache, clean },
+  { sdk, clearCache, clean, recipe, extensions },
   log,
   open = openCompilerStore,
 ) {
@@ -42,7 +42,7 @@ export async function compilerCache(
   }
   if (!pinned || clean) return;
 
-  const key = (parts) => hex(encode(["compiler-v1", sdk, ...parts]));
+  const key = (parts) => hex(encode(["compiler-v2", sdk, recipe?.name ?? "release", recipe?.optLevel ?? "default", extensions ?? null, ...parts]));
   // Store a tag over both address and payload to reject swapped/truncated entries.
   async function get(id) {
     if (!store) return;

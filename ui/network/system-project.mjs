@@ -1,3 +1,4 @@
+import { recordedProfile, stampProfile } from "../build-profiles.mjs";
 // Build network packages from locked web, Rust and optional native C++ sources.
 // Reuse the network compiler for Rust units, web assets and companions.
 import { extractSource, withSource } from "./network-project.mjs";
@@ -14,7 +15,7 @@ const json = b => JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(b));
 const wire = obj => new TextEncoder().encode(JSON.stringify(obj));
 function check(ok,msg) { if (!ok) throw Error(msg); }
 
-async function compile(source,log) {
+async function compile(source,log,context) {
   const { network } = json(source.get("pside.json"));
   const app = json(source.get("psibase.json"));
   const { imports, generated } = await resolveInterfaces(source);
@@ -26,7 +27,7 @@ async function compile(source,log) {
   const report = await checkDependencies(source);
   check(report.ok, describeCheck(report));
   log("Dependencies  "+report.rows.length+" service interfaces checked");
-  const out = await buildSystem(source, log);
+  const out = await buildSystem(source, log, context);
   if (network.cpp !== undefined) {
     const { compileCppService } = await import("./cpp-service.mjs");
     const units = network.cpp;
@@ -42,7 +43,7 @@ async function compile(source,log) {
         (info.server ?? null) === (index || units.length===1 ? null : app.account+"+1") &&
         (!index || info.schema.actions?.serveSys), "Invalid C++ metadata for @"+name);
       const sections = new Map([["service.schema.json", wire(info)]]);
-      const raw = await compileCppService(source, path, log, undefined, generated);
+      const raw = await compileCppService(source, path, log, context.cache, generated, context.recipe?.name === "debug", context.recipe?.optLevel);
       const wasm = embedSchemas(raw, sections);
       verifySchemas(wasm, sections);
       check(WebAssembly.validate(wasm),"Invalid C++ output for @"+name);
@@ -71,15 +72,17 @@ async function compile(source,log) {
   out.files.set("interfaces/imports.json",wire({format:1,interfaces:imports,libraries,modules}));
   return out;
 }
-export async function buildWithArtifacts(source,log=()=>{}) {
+export async function buildWithArtifacts(source,log=()=>{},previewCache,context={}) {
   await checkPinned(source);
-  return compile(source,log);
+  return compile(source,log,context);
 }
-export async function verifyBundle(bundle,log=()=>{}) {
+export async function verifyBundle(bundle,log=()=>{},expectedProfile) {
   const source=extractSource(bundle);
   const actual=new Map([...bundle].filter(([key])=>!key.startsWith("source/")));
   const sdk=await checkPinned(source);
-  const rebuilt=await compile(source,log);
+  const buildProfile = recordedProfile(source, actual, expectedProfile);
+  const rebuilt = await compile(source, log, {recipe: buildProfile});
+  stampProfile(rebuilt.files, source, buildProfile);
   const files=[];
   for(const path of [...new Set([...actual.keys(),...rebuilt.files.keys()])].sort()) {
     const a=actual.get(path),b=rebuilt.files.get(path);
@@ -89,7 +92,7 @@ export async function verifyBundle(bundle,log=()=>{}) {
   }
   const matched=files.filter(f=>f.status==="match").length;
   const changed=files.length-matched, ok=changed===0;
-  return {account:rebuilt.account,source:await fingerprint(source),release:await fingerprint(actual),locked:true,sdk,files,ok,
+  return {buildProfile,account:rebuilt.account,source:await fingerprint(source),release:await fingerprint(actual),locked:true,sdk,files,ok,
     status:ok?"verified":"mismatch",summary:ok?matched+" files match the rebuild":changed+" files differ",
     errors:[],counts:{matched,changed,unverified:0,generated:files.filter(f=>f.kind==="generated"&&f.status==="match").length}};
 }

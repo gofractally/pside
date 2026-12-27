@@ -4,6 +4,7 @@
 // Vite configs, package managers or import-time user code are evaluated.
 import { sourceLayout, checkComponents } from "./layout.mjs";
 import { safePath, fingerprint } from "./files.mjs";
+import { recordedProfile, stampProfile } from "./build-profiles.mjs";
 import { checkSDK, profile } from "./provenance.mjs";
 import { localInput } from "./project.mjs";
 import { extractSchemas, schemaNames } from "./schema.mjs";
@@ -298,8 +299,8 @@ function recipe(project) {
 
 // Shared by publication and independent verification. Artifact names are
 // literal outputs. Compilers accept source text only and a fixed SDK.
-async function compile(project, manifest, log, previewCache, cache) {
-  const built = await emit(project, manifest, log, previewCache, cache);
+async function compile(project, manifest, log, previewCache, cache, recipe) {
+  const built = await emit(project, manifest, log, previewCache, cache, recipe);
   if (manifest.typescript === "strict") {
     // Use actual output schemas, including those extracted from this build.
     // Checking here also covers Clean Verify, previews and agent builds.
@@ -310,10 +311,10 @@ async function compile(project, manifest, log, previewCache, cache) {
   }
   return built;
 }
-async function emit(project, manifest, log, previewCache, cache) {
+async function emit(project, manifest, log, previewCache, cache, recipe) {
   if (manifest.selfHost !== undefined) {
     const { buildHosted } = await import("./self-host.mjs");
-    const result = await buildHosted(project, manifest, log);
+    const result = await buildHosted(project, manifest, log, {recipe,cache});
     result.files = copyTree(result.files, false);
     return result;
   }
@@ -339,18 +340,18 @@ async function emit(project, manifest, log, previewCache, cache) {
     validateCargo(project, manifest, metadata(project, "release/psibase.json"));
     if (previewCache) {
       const { isCargoSource } = await import("./cargo-driver.mjs");
-      const key = await fingerprint(
+      const key = JSON.stringify(recipe) + await fingerprint(
         new Map([...project].filter(([name]) => isCargoSource(name))),
       );
       if (previewCache.key === key) {
         log("Cargo  Reusing the unchanged service build");
         generated = previewCache.output;
       } else {
-        generated = await buildCargo(project, log, undefined, cache);
+        generated = await buildCargo(project, log, undefined, cache, recipe);
         previewCache.key = key;
         previewCache.output = generated;
       }
-    } else generated = await buildCargo(project, log, undefined, cache);
+    } else generated = await buildCargo(project, log, undefined, cache, recipe);
     inputs = new Map([...project, ...generated.schemas]);
   }
   // The module embedded by the web build and the listed artifact often
@@ -362,9 +363,10 @@ async function emit(project, manifest, log, previewCache, cache) {
     const compile = async () => {
       log((kind === "cpp" ? "Clang" : "Rust") + "  Compiling " + source);
       const code = UTF8.decode(data);
+      const debugPath = recipe?.name === "debug" ? source : undefined;
       return kind === "cpp"
-        ? (await import("./cpp.mjs")).compileCpp(code, project)
-        : (await import("./rust.mjs")).compileRust(code, libraries, sources);
+        ? (await import("./cpp.mjs")).compileCpp(code, project, debugPath, recipe?.optLevel)
+        : (await import("./rust.mjs")).compileRust(code, libraries, sources, debugPath, recipe?.optLevel);
     };
     const module = cache
       ? await cache.run(source, ["module", kind, source, libKey], data, compile)
@@ -523,12 +525,12 @@ export async function buildWithArtifacts(
     options.clearCache ||
     (!options.clean &&
       options.sdk &&
-      (manifest.rust || manifest.cpp || manifest.cargo))
+      (manifest.rust || manifest.cpp || manifest.cargo || manifest.selfHost))
   ) {
     const { compilerCache } = await import("./compiler-cache.mjs");
     cache = await compilerCache(options, log);
   }
-  return compile(source, manifest, log, previewCache, cache);
+  return compile(source, manifest, log, previewCache, cache, options.recipe);
 }
 
 function opaqueInput(path, bytes, manifest) {
@@ -636,7 +638,7 @@ function final(report) {
         : matches + " files match the rebuild");
   return report;
 }
-async function run(source, release, log, compareEmbedded) {
+async function run(source, release, log, compareEmbedded, expectedProfile) {
   const report = {
     account: null,
     sdk: null,
@@ -692,7 +694,9 @@ async function run(source, release, log, compareEmbedded) {
     );
     // Rebuild directly, with no persistent store or worker preview state.
     log("Cache  Clean build · Verify");
-    const built = await compile(inputs, manifest, log);
+    report.buildProfile = recordedProfile(inputs, outputs, expectedProfile);
+    const built = await compile(inputs, manifest, log, undefined, undefined, report.buildProfile);
+    stampProfile(built.files, inputs, report.buildProfile);
     const paths = new Set([...outputs.keys(), ...built.files.keys()]);
     for (const path of [...paths].sort()) {
       const expected = built.files.get(path),
@@ -757,6 +761,6 @@ async function run(source, release, log, compareEmbedded) {
 export function verify(source, release, log = () => {}) {
   return run(source, release, log, true);
 }
-export function verifyBundle(bundle, log = () => {}) {
-  return run(null, bundle, log, false);
+export function verifyBundle(bundle, log = () => {}, expectedProfile) {
+  return run(null, bundle, log, false, expectedProfile);
 }

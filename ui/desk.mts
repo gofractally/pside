@@ -1,6 +1,7 @@
 import { renderReport, type Efficiency } from "./efficiency.mjs";
 import { attachIntelliSense } from "./intellisense.mjs";
 import { buildThreads, setBuildThreads, threadLimit } from "./build-jobs.mjs";
+import { recordedProfile, resolveBuildProfile, settingsFile, type BuildProfile, type ProfileName } from "./build-profiles.mjs";
 import { attachDebugger } from "./debug-panel.mjs";
 import { attachCapture } from "./ai-capture.mjs";
 import { attachAssistant } from "./ai-panel.mjs";
@@ -58,12 +59,12 @@ interface Sync {signal: AbortSignal; revision: number; files: Tree; before?: Rem
 interface Opening {name:string; owner?:string|null; signal?:AbortSignal}
 interface Imported {gitRepo:Repo; link?:Remote}
 interface Stored {files?:Tree; repo?:Repo; version?:string}
-interface Build {checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
+interface Build {buildProfile?: BuildProfile; checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
 interface Dependency {name:string; methods?:string[]; sources?:string[]; reason?:string}
 interface Example {name:string; folder:string; files:string[]}
 type FileItem = { path:string; name:string; role?:string; generated?:boolean; target?:boolean };
-type Controls = Record<"project" | "implementation" | "test-user" | "debug-source" | "debug-user" | "debug-kind" | "op-branch" | "dev-history" | "verify-mode" | "binding" | "build-threads" | "chain-source" | "chain-filter" | "ai-mode" | "ai-budget" | "starter-type" | "git-ref" | "git-base" | "git-access" | "git-shared" | "git-shared-branch" | "gh-permission" | "gh-pick" | "gh-compare" | "git-path" | "git-start" | "deploy-account", HTMLElementTagNameMap["select"]> &
-  Record<"new-project" | "lab" | "chain" | "open" | "save" | "build" | "deploy" | "mobile-chain" | "add" | "app-view" | "file-view" | "restore" | "debug-open" | "ai-open" | "vim" | "settings" | "rename" | "remove" | "clear" | "widen" | "ui-test" | "rerun" | "export" | "wallet" | "reset-lab" | "debug-close" | "debug-run" | "debug-over" | "debug-into" | "debug-out" | "debug-back" | "debug-stop" | "git" | "github-view" | "explore" | "verify" | "op-close" | "op-access" | "op-scan" | "op-bulk" | "op-more" | "op-next-branches" | "op-folder" | "op-stop" | "op-confirm" | "dev-close" | "dev-read" | "dev-verify" | "dev-fork" | "dev-original" | "fork-cancel" | "fork-create" | "verify-close" | "verify-run" | "verify-download" | "verify-open" | "close-settings" | "clean-build" | "clear-cache" | "chain-edit" | "chain-run" | "chain-download" | "ai-reset" | "ai-keep" | "ai-discard" | "ai-connect" | "ai-refresh" | "ai-folder" | "ai-check" | "ai-apply" | "ai-inspect" | "ai-ask" | "ai-copy" | "ai-back" | "ai-submit" | "ai-stop" | "try-sample" | "copy-prompt" | "use-reply" | "git-local" | "git-remote" | "git-new" | "git-publish" | "git-merge" | "git-rebase" | "git-compare" | "git-request" | "git-create" | "git-manage" | "git-available" | "git-send" | "git-copy" | "git-receive" | "commit-btn" | "pin" | "git-changes" | "bundle" | "receipt" | "gh-open-project" | "gh-forget" | "gh-connect" | "gh-discover" | "gh-more" | "gh-browse" | "gh-full-fetch" | "gh-full-open" | "gh-full-push" | "gh-fetch" | "gh-unlink" | "gh-mode" | "gh-refresh" | "gh-settings" | "gh-more-branches" | "gh-track" | "gh-use" | "gh-older" | "gh-copy" | "gh-import" | "gh-new-branch" | "gh-update" | "gh-open" | "gh-link" | "gh-push" | "git-more" | "git-op-cancel" | "git-op-ok" | "gh-cancel" | "gh-confirm" | "close" | "edit-listing" | "check-accounts" | "manage-accounts" | "new-account" | "switch-account" | "rebind" | "apply", HTMLElementTagNameMap["button"]> &
+type Controls = Record<"build-profile" | "profile-default" | "debug-opt" | "release-opt" | "project" | "implementation" | "test-user" | "debug-source" | "debug-user" | "debug-kind" | "op-branch" | "dev-history" | "verify-mode" | "binding" | "build-threads" | "chain-source" | "chain-filter" | "ai-mode" | "ai-budget" | "starter-type" | "git-ref" | "git-base" | "git-access" | "git-shared" | "git-shared-branch" | "gh-permission" | "gh-pick" | "gh-compare" | "git-path" | "git-start" | "deploy-account", HTMLElementTagNameMap["select"]> &
+  Record<"save-profiles" | "new-project" | "lab" | "chain" | "open" | "save" | "build" | "deploy" | "mobile-chain" | "add" | "app-view" | "file-view" | "restore" | "debug-open" | "ai-open" | "vim" | "settings" | "rename" | "remove" | "clear" | "widen" | "ui-test" | "rerun" | "export" | "wallet" | "reset-lab" | "debug-close" | "debug-run" | "debug-over" | "debug-into" | "debug-out" | "debug-back" | "debug-stop" | "git" | "github-view" | "explore" | "verify" | "op-close" | "op-access" | "op-scan" | "op-bulk" | "op-more" | "op-next-branches" | "op-folder" | "op-stop" | "op-confirm" | "dev-close" | "dev-read" | "dev-verify" | "dev-fork" | "dev-original" | "fork-cancel" | "fork-create" | "verify-close" | "verify-run" | "verify-download" | "verify-open" | "close-settings" | "clean-build" | "clear-cache" | "chain-edit" | "chain-run" | "chain-download" | "ai-reset" | "ai-keep" | "ai-discard" | "ai-connect" | "ai-refresh" | "ai-folder" | "ai-check" | "ai-apply" | "ai-inspect" | "ai-ask" | "ai-copy" | "ai-back" | "ai-submit" | "ai-stop" | "try-sample" | "copy-prompt" | "use-reply" | "git-local" | "git-remote" | "git-new" | "git-publish" | "git-merge" | "git-rebase" | "git-compare" | "git-request" | "git-create" | "git-manage" | "git-available" | "git-send" | "git-copy" | "git-receive" | "commit-btn" | "pin" | "git-changes" | "bundle" | "receipt" | "gh-open-project" | "gh-forget" | "gh-connect" | "gh-discover" | "gh-more" | "gh-browse" | "gh-full-fetch" | "gh-full-open" | "gh-full-push" | "gh-fetch" | "gh-unlink" | "gh-mode" | "gh-refresh" | "gh-settings" | "gh-more-branches" | "gh-track" | "gh-use" | "gh-older" | "gh-copy" | "gh-import" | "gh-new-branch" | "gh-update" | "gh-open" | "gh-link" | "gh-push" | "git-more" | "git-op-cancel" | "git-op-ok" | "gh-cancel" | "gh-confirm" | "close" | "edit-listing" | "check-accounts" | "manage-accounts" | "new-account" | "switch-account" | "rebind" | "apply", HTMLElementTagNameMap["button"]> &
   Record<"saved" | "badge" | "read-only" | "state" | "debug-mode" | "debug-args-title" | "debug-depth" | "debug-frame-name" | "debug-count" | "branch" | "cursor" | "target" | "op-scope" | "op-count" | "chain-status" | "ai-project" | "ai-count" | "ai-bytes" | "ai-status" | "git-total" | "gh-vault-note" | "gh-count" | "gh-by" | "gh-remove-note", HTMLElementTagNameMap["span"]> &
   Record<"directory" | "debug-method" | "debug-line" | "op-filter" | "op-only" | "dev-account" | "dev-search" | "fork-account" | "verify-network" | "verify-account" | "verify-input" | "app-name" | "git-create-name" | "git-sign" | "author" | "message" | "gh-repo" | "gh-branch" | "gh-remember" | "gh-write" | "gh-publish-name" | "gh-search" | "gh-message" | "gh-delete" | "git-name" | "match", HTMLElementTagNameMap["input"]> &
   Record<"mobile", HTMLElementTagNameMap["nav"]> &
@@ -74,12 +75,12 @@ type Controls = Record<"project" | "implementation" | "test-user" | "debug-sourc
   Record<"numbers" | "paint" | "log" | "console-output" | "debug-result" | "git-patch", HTMLElementTagNameMap["pre"]> &
   Record<"source" | "debug-args" | "ai-task" | "ai-raw" | "ai-reply" | "prompt-body" | "lab-response", HTMLElementTagNameMap["textarea"]> &
   Record<"app-console" | "debug-config" | "debug-stack" | "debug-scope" | "chain-manifest" | "ai-tools" | "git-account" | "gh-access" | "build-details", HTMLElementTagNameMap["details"]> &
-  Record<"debug-options" | "op-controls" | "gh-controls", HTMLElementTagNameMap["fieldset"]> &
+  Record<"project-profiles" | "debug-options" | "op-controls" | "gh-controls", HTMLElementTagNameMap["fieldset"]> &
   Record<"debug-methods", HTMLElementTagNameMap["datalist"]> &
   Record<"debug-jump" | "dev-form" | "fork-form" | "create" | "git-create-form" | "commit" | "git-op-form" | "confirm", HTMLElementTagNameMap["form"]> &
   Record<"op-dialog" | "developer" | "dev-import" | "verification" | "editor-settings" | "chain-dialog" | "ai-dialog" | "lab-dialog" | "starter" | "repository" | "git-diff" | "git-operation" | "gh-approval" | "review", HTMLElementTagNameMap["dialog"]> &
   Record<"op-title" | "developer-title" | "fork-title" | "verify-title" | "setting-title" | "chain-title" | "git-title" | "git-diff-title" | "git-op-title" | "gh-question" | "review-title", HTMLElementTagNameMap["h2"]> &
-  Record<"op-lead" | "op-status" | "dev-status" | "fork-source" | "fork-error" | "verify-note" | "threads-hint" | "settings-status" | "chain-empty" | "ai-folder-help" | "ai-folder-name" | "lab-status" | "starter-info" | "new-error" | "branch-detail" | "git-distance" | "git-access-status" | "git-status" | "git-help" | "gh-help" | "gh-transfer-note" | "gh-status" | "gh-summary" | "gh-guide" | "git-diff-detail" | "git-op-description" | "git-op-error" | "gh-detail" | "release-network" | "owned-help" | "instruction" | "outcome", HTMLElementTagNameMap["p"]> &
+  Record<"profile-status" | "op-lead" | "op-status" | "dev-status" | "fork-source" | "fork-error" | "verify-note" | "threads-hint" | "settings-status" | "chain-empty" | "ai-folder-help" | "ai-folder-name" | "lab-status" | "starter-info" | "new-error" | "branch-detail" | "git-distance" | "git-access-status" | "git-status" | "git-help" | "gh-help" | "gh-transfer-note" | "gh-status" | "gh-summary" | "gh-guide" | "git-diff-detail" | "git-op-description" | "git-op-error" | "gh-detail" | "release-network" | "owned-help" | "instruction" | "outcome", HTMLElementTagNameMap["p"]> &
   Record<"op-cost", HTMLElementTagNameMap["small"]> &
   Record<"op-target" | "dev-path" | "verify-status" | "chain-project" | "gh-owner" | "gh-target" | "gh-name" | "gh-active" | "gh-subject" | "gh-result", HTMLElementTagNameMap["strong"]> &
   Record<"dev-cid" | "chain-path" | "chain-command", HTMLElementTagNameMap["code"]> &
@@ -592,13 +593,41 @@ function box(title: string, info: string) {
   d.append(node("strong", title), node("div", info));
   $("frame").replaceChildren(d);
 }
-function invalidate() {
+const modePicker = $("build-profile");
+let override: ProfileName | undefined, profileSource: Uint8Array | undefined;
+const modeTitle = (mode: ProfileName) => mode === "debug" ? "Debug" : "Release";
+function refreshBuildMode() {
+  // A toolbar choice belongs to this checkout only. Editing the profile file
+  // directly should immediately select its new default, even after a Git switch.
+  if (profileSource !== files.get(settingsFile)) {
+    profileSource = files.get(settingsFile);
+    override = undefined;
+  }
+  let mode: ProfileName | undefined;
+  try {
+    const selected = resolveBuildProfile(files, override);
+    mode = selected.name;
+    modePicker.title = modeTitle(selected.name) +
+      (selected.optLevel ? " · Optimization " + selected.optLevel : " · Compiler default") +
+      ". Configure project defaults in Editor settings.";
+  } catch (err) {
+    modePicker.title = messageOf(err);
+  }
+  modePicker.value = mode ?? "";
+  modePicker.dataset.profile = mode ?? "invalid";
+  $("export").textContent = mode === "debug" ? "Debug ZIP ↓" : "Release ZIP ↓";
+  $("deploy").title = mode === "debug" ? "Select Release to deploy" : "Build and review for the App Store";
+  $("deploy").disabled = pending || mode !== "release" || !files.has("pside.json") || isNetworkPackage();
+}
+function invalidate(profileOnly = false) {
   debugPanel.invalidate();
   stopCheck();
   $("ui-test").hidden = true;
   $("stats").style.color = "";
-  ++revision;
-  branch(true);
+  if (!profileOnly) {
+    ++revision;
+    branch(true);
+  }
   if (built) {
     built = null;
     if (generatedPath && files.has(active)) openFile(active, false);
@@ -607,12 +636,12 @@ function invalidate() {
   // Never let an obsolete cold build swallow the next :build or ⌘Enter.
   if (pending) {
     cancel();
-    say("Source changed · stopped the previous build");
-    box("Source changed", "Choose Build to preview your edits.");
+    say((profileOnly ? "Profile" : "Source") + " changed · stopped the previous build");
+    box(profileOnly ? "Profile changed" : "Source changed", "Choose Build to update the preview.");
   }
   status("Changed");
   for (const key of ["export", "rerun"] as const) $(key).disabled = true;
-  $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
+  refreshBuildMode();
   $("stats").textContent = "Build to preview the current source.";
   if ($("frame").querySelector("iframe") || !$("sandbox-tools").hidden)
     box("Preview paused", "Build your changes with ⌘ or Ctrl + Enter.");
@@ -794,9 +823,68 @@ function setVim(on: boolean) {
   openEditor(true);
 }
 $("vim").onclick = () => setVim(!vimEnabled);
-$("settings").onclick = () => {
+for (const [level, label] of [
+  ["0", "Off"], ["1", "Basic"], ["2", "Speed"], ["3", "Aggressive"],
+  ["s", "Size"], ["z", "Smallest size"],
+]) {
+  for (const id of ["debug-opt", "release-opt"] as const)
+    $(id).add(new Option(level + " · " + label, level));
+}
+function openSettings(configure = false) {
   $("binding").value = vimEnabled ? "vim" : "standard";
+  const hint = $("profile-status");
+  hint.className = "";
+  try {
+    $("profile-default").value = resolveBuildProfile(files).name;
+    $("debug-opt").value = resolveBuildProfile(files, "debug").optLevel ?? "0";
+    $("release-opt").value = resolveBuildProfile(files, "release").optLevel ?? "";
+    $("project-profiles").disabled = false;
+    hint.textContent = "Saves " + settingsFile + " in " + projectName() + ".";
+  } catch (error) {
+    $("project-profiles").disabled = true;
+    hint.className = "error";
+    hint.textContent = messageOf(error) + " Edit " + settingsFile + " to fix it.";
+  }
   $("editor-settings").showModal();
+  $("editor-settings").scrollTop = 0;
+  if (configure) $("profile-default").focus();
+}
+$("settings").onclick = () => openSettings();
+modePicker.onchange = () => {
+  const choice = modePicker.value;
+  if (choice === "edit") {
+    refreshBuildMode();
+    openSettings(true);
+  } else if (choice === "debug" || choice === "release") {
+    override = choice;
+    invalidate(true);
+    say("Selected " + modeTitle(choice) + " for this session. Choose Build to preview.");
+  }
+};
+$("save-profiles").onclick = async () => {
+  const hint = $("profile-status");
+  try {
+    checkOwner(workspace);
+    const release = $("release-opt").value;
+    const settings = {
+      default: $("profile-default").value,
+      debug: { optLevel: $("debug-opt").value },
+      ...(release && { release: { optLevel: release } }),
+    };
+    const bytes = encode(JSON.stringify(settings, null, 2) + "\n");
+    const next = new Map(files).set(settingsFile, bytes);
+    resolveBuildProfile(next);
+    files.set(settingsFile, bytes);
+    invalidate();
+    tree();
+    if (active === settingsFile) openFile(active, false);
+    const at = revision;
+    if (!(await save())) throw Error("Cannot save project defaults. Download Source to keep your changes.");
+    if (revision === at) $("editor-settings").close();
+  } catch (error) {
+    hint.className = "error";
+    hint.textContent = messageOf(error);
+  }
 };
 $("binding").onchange = () => setVim($("binding").value === "vim");
 for (const [id, options] of [
@@ -1239,7 +1327,7 @@ function cancel() {
   runner = undefined;
   pending = false;
   ++job;
-  $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
+  refreshBuildMode();
   $("build").disabled = false;
 }
 let pendingPreviewCheck:(()=>void)|null, stopSelfPreview:(()=>void)|null;
@@ -1455,7 +1543,9 @@ function present(result: Build, test = false) {
   if (isNetworkPackage()) {
     $("ui-test").hidden = true;
     $("stats").textContent = "Network package · use Tests for isolated checks.";
-    box("Network package built", "Export the release for an authorized package installer. The service and its companion accounts require a development chain.");
+    box("Network package built", result.buildProfile?.name === "debug"
+      ? "Use Debug to step through source, or export the Debug ZIP. Switch to Release to deploy."
+      : "Export the release for an authorized package installer. The service and its companion accounts require a development chain.");
     return;
   }
   if (!home) renderReport("data-efficiency", result.checkedService?.efficiency);
@@ -1513,9 +1603,10 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
   $("build").disabled = $("deploy").disabled = true;
   status("Building…");
   $("log").textContent = "";
+  const buildProfile = modePicker.value === "debug" ? "debug" : "release";
   const { service } = projectInfo(files);
   const variant = service ? " · " + language(service.source) + " service" : "";
-  say("Build  " + projectName() + variant);
+  say("Build  " + projectName() + variant + " · " + modeTitle(buildProfile));
   const native = files.has("core/Cargo.toml") || isNetworkPackage();
   box(
     native ? "Building " + projectName() + variant : "Building…",
@@ -1551,17 +1642,17 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
     type: "module",
   });
   runner.onerror = (e) =>
-    failed(
+    seq === job && failed(
       e.message || "Cannot load the compiler. Check that the SDK is available.",
     );
   runner.onmessage = ({ data }) => {
-    if (seq !== data.seq) return;
+    if (seq !== job || seq !== data.seq) return;
     if (data.line) {
       if (native) building.querySelector(".compiling")!.textContent = data.line;
       return say(data.line);
     }
     pending = false;
-    $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
+    refreshBuildMode();
     $("build").disabled = false;
     if (at !== revision) {
       status("Changed");
@@ -1569,7 +1660,13 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
       return;
     }
     if (data.error) return failed(data.error);
-    const r = (built = data.result);
+    const r: Build = data.result;
+    try {
+      r.buildProfile = recordedProfile(files, r.files, buildProfile);
+    } catch (error) {
+      return failed(messageOf(error));
+    }
+    built = r;
     intelligence.built(r.files);
     tree();
     status("Passed", "ok");
@@ -1598,8 +1695,9 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
     if (show) pane("preview");
     ready?.();
   };
-  if(checked)runner.dispatchEvent(new MessageEvent("message",{data:{seq,result:checked}}));
-  else runner.postMessage({ seq, files, ...options, runServiceChecks: !files.has("tests/home.json"), buildThreads: buildThreads() });
+  if (checked && (checked.buildProfile?.name ?? "release") === buildProfile)
+    runner.dispatchEvent(new MessageEvent("message", {data: {seq, result: checked}}));
+  else runner.postMessage({ seq, files, ...options, buildProfile, runServiceChecks: !files.has("tests/home.json"), buildThreads: buildThreads() });
 }
 $("build").onclick = () => run();
 $("rerun").onclick = () => built && present(built);
@@ -1639,6 +1737,7 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   workspace = key;
   fileGeneration = state.version;
   files = data;
+  override = undefined;
   generatedPath = null;
   invalidate();
   select.value = key;
@@ -1748,7 +1847,7 @@ function downloadBlob(blob: Blob, name: string) {
 }
 $("save").onclick = () => download(files, projectName() + "-source");
 $("export").onclick = () =>
-  built && download(built.files, built.account + "-" + built.hash.slice(0, 12));
+  built && download(built.files, built.account + (built.buildProfile?.name === "debug" ? "-debug-" : "-") + built.hash.slice(0, 12));
 attachAudit({
   current() {
     if (!workspace) return null;
@@ -1898,7 +1997,7 @@ updateDeployment = deployment({
   b64,
   size,
   say,
-  current: () => built,
+  current: () => built?.buildProfile?.name === "debug" ? null : built,
   commit: (r: Build) => (repo && repo.tree === r.tree && r.sdk ? repo.head : null),
   preferred: () => stored("deployment/" + workspace).catch(() => null),
   remember: (account: string) =>
@@ -1906,6 +2005,7 @@ updateDeployment = deployment({
       say("The deployment account could not be saved locally."),
     ),
   rebuild(ready: ()=>void, account: string) {
+    if (modePicker.value !== "release") return say("Select Release to deploy.");
     if (account) {
       const changed = rebindProject(files, built, account);
       invalidate();

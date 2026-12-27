@@ -84,8 +84,9 @@ async function buildServices(driver, account, files, log) {
   log("Schema  Git service, query and GraphQL from compiled Rust types");
   const services = await driver.batch(roles, async ([name, , role]) => {
     const linked = await driver.service(name);
+    if (driver.debug) return ["server/" + role + ".wasm", linked];
     log("wasm-opt  " + name);
-    return ["server/" + role + ".wasm", driver.tools.finish(await optimizeService(linked))];
+    return ["server/" + role + ".wasm", driver.tools.finish(await optimizeService(linked, driver.optLevel))];
   });
   for (const [path, data] of services) files.set(path, data);
 }
@@ -135,6 +136,7 @@ export async function buildAppRust(
   sources,
   log = () => {},
   destination = account,
+  {recipe,cache} = {},
 ) {
   const project = sourceFiles(account, sources, destination);
   const [raw, extra, tools] = await Promise.all([
@@ -178,6 +180,7 @@ export async function buildAppRust(
     }
   }
   const driver = await lockedDriver({
+    recipe, cache,
     project,
     projectRoot: "/work/" + roots.get(account),
     graph,
@@ -206,7 +209,7 @@ export async function buildAppRust(
   }
   const outputs = await driver.batch(targets, async ([path, name, cfg]) => {
     const data = await driver.compile(name, "cdylib", cfg);
-    return [path, cfg ? data : driver.tools.client(data)];
+    return [path, cfg ? data : driver.tools.client(data, driver.debug)];
   });
   for (const [path, data] of outputs) files.set(path, data);
   for (const [path, data] of files)

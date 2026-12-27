@@ -56,7 +56,7 @@ async function gitOffline(out, worker, html, add) {
     JSON.stringify({version,assets,html:offline}) + ";\n" + worker));
 }
 
-export async function buildHosted(source, manifest, log = () => {}) {
+export async function buildHosted(source, manifest, log = () => {}, context) {
   // Always validate the *installed* SDK before importing a compiler. The
   // normal entry points also check this independently when verifying.
   await checkSDK(source);
@@ -102,7 +102,7 @@ export async function buildHosted(source, manifest, log = () => {}) {
   if (app === "appstore") {
     const { buildAppStoreRust } = await import("./appstore-rust.mjs");
     const { buildAppStoreUI } = await import("./appstore-web.mjs");
-    artifacts = await buildAppStoreRust(source, log, account);
+    artifacts = await buildAppStoreRust(source, log, account, context);
     // Compile the typed page queries against this build's client schema.
     for (const [path, bytes] of await buildAppStoreUI(source, artifacts, log)) add(path, bytes);
     add("site/_spa", new Uint8Array());
@@ -113,7 +113,7 @@ export async function buildHosted(source, manifest, log = () => {}) {
       : get("approval/approve.js"));
   } else {
     const { buildAppRust } = await import("./app-rust.mjs");
-    artifacts = await buildAppRust(app, source, log, account);
+    artifacts = await buildAppRust(app, source, log, account, context);
   }
   for (const [name, data] of artifacts) add(name, data);
   if (!out.has("client/client-plugin.wasm")) throw Error("Missing compiled client plugin.");

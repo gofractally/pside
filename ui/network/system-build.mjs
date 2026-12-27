@@ -54,7 +54,7 @@ function site(project) {
   }
   return { files, account };
 }
-export async function buildSystem(project, log) {
+export async function buildSystem(project, log, context) {
   const out = site(project);
   if (json(project, "pside.json").web !== undefined) {
     const { buildUnitWeb } = await import("./unit-web.mjs");
@@ -62,7 +62,7 @@ export async function buildSystem(project, log) {
   }
   const { unitDriver } = await import("./unit-driver.mjs");
   const { compileUnits } = await import("./system-units.mjs");
-  const { driver, graph } = await unitDriver(project, log);
+  const { driver, graph } = await unitDriver(project, log, context);
   const {network} = json(project,"pside.json");
   check(/^[A-Z][A-Za-z0-9]{0,47}$/.test(network.name) && !network.companions?.length, "Invalid system package name or unit layout.");
   for(const [id,hash] of Object.entries(network.extensions??{})) {

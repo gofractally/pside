@@ -36,7 +36,8 @@ Compare the same user actions on the same starting state. Check the first load s
 
 ### Catch Wasm size regressions
 
-[Build profiles and SDK checks](docs/release-profiles.md) explains which code each compiler invocation optimizes and how to compare two kits.
+Choose **Debug** or **Release** next to Build. **Editor settings → Save project defaults** writes `build-profiles.json`. F5 uses Debug and stops on source lines. Release checks the project's size limits. See [Build profiles and source debugging](docs/release-profiles.md) for CLI commands, compiler defaults, cache behavior and SDK checks.
+
 
 Choose **Build** or run `clpsi pside build . --sdk /path/to/ide --out ../release`. The build log reports the raw bytes of each emitted `.wasm` file and their total, even on a cache hit. It excludes source snapshots, embedded JavaScript payloads and compressed assets. Use the same source and build profile when comparing two SDKs.
 

@@ -1,13 +1,19 @@
 // Runs inside a dedicated build worker. No release, App Store upload or real
 // Home channel ever receives an instrumented module or any of its state.
-import { compileDebug, debugTargets } from "./debug-compile.mjs";
-import { instrument, observe } from "./debug-probes.mjs";
-import { checkPinned, toolchain } from "./pinned.mjs";
+import { compileDebug } from "./debug-compile.mjs";
+import { instrument, observe, projectSourcePaths } from "./debug-probes.mjs";
 
 const limit = 12000;
 const asText = (value) =>
   JSON.stringify(value, (_, v) => (typeof v === "bigint" ? v.toString() : v));
 const replayStop = Symbol("replay-stop");
+
+// A trap can originate inside compiler or SDK code with no project source.
+// Report the last mapped statement reached rather than inventing a fault PC.
+function stopMessage(error, { path, line, column }) {
+  return error.message + " · Last project statement " + path + ":" + line +
+    (column ? ":" + column : "");
+}
 
 function resolveBreakpoints(index, points) {
   if (!Array.isArray(points) || points.length > 256)
@@ -30,7 +36,8 @@ function pauseAt(points, action, from, event) {
     points.some((p) => p.path === path && p.resolvedLine === line)
   )
     return "breakpoint";
-  if (action === "launch") return points.length ? undefined : "entry";
+  if (action === "launch")
+    return points.some((p) => p.resolvedLine !== null) ? undefined : "entry";
   if (
     action === "stepInto" ||
     (action === "stepOver" && event.depth <= from.depth) ||
@@ -88,7 +95,7 @@ async function scenario(tree, request, built, observer, log) {
       }
     },
   };
-  const lab = createAgentChain(log, () => port);
+  const lab = createAgentChain(log, () => port, { debugUnits: true });
   let snapshot;
   const steps = request.steps ?? [
     { action: "call", method: request.method, args: request.args },
@@ -137,35 +144,11 @@ async function scenario(tree, request, built, observer, log) {
   }
 }
 export async function debugSession(tree, request, log) {
-  const targets = debugTargets(tree);
-  const target =
-    targets.find((x) => [x.target, x.role, x.source].includes(request.path)) ??
-    (request.path?.startsWith("shared/")
-      ? targets.find((x) => x.role === "service")
-      : !request.path
-        ? targets[0]
-        : undefined);
-  if (!target)
-    throw Error(
-      "Select the active Rust or C++ module, service, query or plugin source first.",
-    );
+  const target = await compileDebug(tree, { target: request.path, log });
+  const { wasm, built } = target;
   const native = target.role !== "module";
-  const sdk = tree.has("pside.lock") ? await checkPinned(tree) : undefined;
-  const built = native
-    ? await (
-        await toolchain(tree)
-      ).buildWithArtifacts(tree, log, undefined, { sdk })
-    : null;
-  const { wasm } = await compileDebug(tree, {
-    target: target.target,
-    files: built?.files,
-    log,
-  });
   log("Reading DWARF · " + target.source);
-  const paths = [...tree.keys()].filter(
-    (p) => /\.(?:rs|cpp|cc|cxx|hpp|h)$/.test(p) && !p.startsWith("deps/"),
-  );
-  const { code, index } = await instrument(wasm, paths);
+  const { code, index } = await instrument(wasm, projectSourcePaths(tree));
   const live = !native && !!WebAssembly.Suspending && !!WebAssembly.promising;
   const mode = native
     ? "Test chain · execution trace"
@@ -209,25 +192,29 @@ export async function debugSession(tree, request, log) {
     trace.push({ ...point, frames: frames() });
   }
   if (native) {
-    built.files.set(target.target, code);
+    // Keep raw cached compiler output intact. Only this debug worker executes
+    // instrumented bytes, never the project's deployable files.
+    const lab = { ...built, files: new Map(built.files) };
+    lab.files.set(target.target, code);
     const probe = observe(index, record);
     const observer =
       target.role === "plugin" ? { plugin: probe } : { service: probe };
     log("Executing local test scenario · " + target.target);
     try {
-      result = await scenario(tree, request, built, observer, log);
+      result = await scenario(tree, request, lab, observer, log);
     } catch (e) {
       if (!trace.length) throw e;
       result = { error: e.message };
-      note = "Sandbox stopped: " + e.message;
+      note = stopMessage(e, trace.at(-1).point);
     }
     if (!trace.length)
       note =
         "No mapped line ran. Check the method, arguments, test user and pending permissions.";
   }
   async function execute() {
-    let instance;
+    let instance, last;
     const hit = observe(index, (event) => {
+      last = event.point;
       const why = pauseAt(points, action, previous, event);
       if (!why) return;
       reason = why;
@@ -284,7 +271,7 @@ export async function debugSession(tree, request, log) {
       reason = "returned";
     } catch (e) {
       if (e !== replayStop) {
-        answer.reject(e);
+        answer.reject(last ? Error(stopMessage(e, last)) : e);
         return;
       }
     }

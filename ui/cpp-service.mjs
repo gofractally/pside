@@ -88,6 +88,7 @@ export async function compileCppService(
   cache,
   bindings = new Map(),
   debug = false,
+  optLevel,
 ) {
   const inputs = new Map();
   const roots = new Set();
@@ -120,7 +121,8 @@ export async function compileCppService(
     "-std=c++23",
     "-fno-exceptions",
     "-fno-stack-protector",
-    ...(debug ? ["-O0", "-g", "-gdwarf-4"] : ["-O1"]),
+    "-O" + (optLevel ?? (debug ? "0" : "1")),
+    ...(debug ? ["-g", "-gdwarf-4"] : []),
     "-DPSIO_CODEC_ABORT_HANDLER=psibase_psio_codec_abort",
     "-DCOMPILING_WASM",
     "-DCOMPILING_SERVICE",
@@ -183,7 +185,7 @@ export async function compileCppService(
       throw Error("wasm-ld did not produce a valid service module");
     return output;
   };
-  if (debug || !cache) return compile();
+  if (!cache) return compile();
   const key = new Map(inputs);
   key.set("psidk.json", pin);
   return cache.run(

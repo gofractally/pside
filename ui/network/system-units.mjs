@@ -149,7 +149,7 @@ pub extern "C" fn pside_schema(_:u32)->u64 {
   const info = encode({ flags: unit.role==="verify"?["isVerify"]:[], server, schema });
   const records = new Map([["service.schema.json", info]]);
   const linked = await driver.service(unit.name);
-  const code = driver.tools.finish(await optimizeService(linked));
+  const code = driver.debug ? linked : driver.tools.finish(await optimizeService(linked, driver.optLevel));
   const wasm = embedSchemas(code, records);
   verifySchemas(wasm, records);
   files.set("server/" + account + ".wasm", wasm);
@@ -185,7 +185,7 @@ export async function compileUnits(project, driver, graph, log = () => {}) {
       check(WebAssembly.validate(bytes), "Invalid worker module " + name);
       files.set(unit.output, bytes);
     } else if (type === "cdylib") {
-      const linked = driver.tools.client(bytes);
+      const linked = driver.tools.client(bytes, driver.debug);
       const exports = WebAssembly.Module.exports(await WebAssembly.compile(linked));
       for (const fn of ["alloc", "contract", "deliver", "schema"])
         check(

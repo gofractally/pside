@@ -6,4 +6,5 @@ import "./user-scenario.test.ts";
 import "./fixture-imports.test.ts";
 import "./audit.test.ts";
 import "./wasm-size.test.ts";
+import "./build-profiles.test.ts";
 import "./run.mjs";

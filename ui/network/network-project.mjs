@@ -1,3 +1,4 @@
+import { recordedProfile, stampProfile } from "../build-profiles.mjs";
 // Compile source-only network packages with one site and separately named
 // companion services. The deployment host alone controls system ownership.
 import { extractSource, withSource, buildWithArtifacts as primary } from "./unit-project.mjs";
@@ -13,7 +14,7 @@ const json = b => JSON.parse(decode(b));
 const encode = s => new TextEncoder().encode(s);
 const wire = o => encode(JSON.stringify(o));
 function invariant(ok,msg){if(!ok)throw Error(msg)}
-async function compile(source,log) {
+async function compile(source,log,context) {
   const {format,network, ...manifest} = json(source.get("pside.json"));
   invariant(format==="network-v1" && /^[A-Z][A-Za-z0-9]{0,47}$/.test(network?.name??""),"Expected the installed network package name.");
   const groups=network.companions??[];
@@ -21,7 +22,7 @@ async function compile(source,log) {
   const project=new Map(source);
   project.set("pside.lock", await localInput("sdk/units.lock"));
   project.set("pside.json", wire({...manifest,format:"units-v1"}));
-  const out=await primary(project,log);
+  const out=await primary(project,log,undefined,context);
   const app=json(source.get("psibase.json"));
   if(app.site?.["single-page"] && manifest.web) {
     const html=decode(out.files.get("site/index.html")).replace(/(href|src)="\.\/(app\.(?:js|css))"/g,'$1="/$2"');
@@ -35,7 +36,7 @@ async function compile(source,log) {
     const part=new Map(project);
     part.set("pside.json",wire({format:"units-v1",units}));
     part.set("psibase.json",wire({account}));
-    const {driver,graph}=await unitDriver(part,log);
+    const {driver,graph}=await unitDriver(part,log,context);
     const output=await compileUnits(part,driver,graph,log);
     for(const [path,bytes] of output) {
       invariant(!out.files.has(path),"Duplicate output "+path);
@@ -44,15 +45,17 @@ async function compile(source,log) {
   }
   return out;
 }
-export async function buildWithArtifacts(source,log=()=>{}) {
+export async function buildWithArtifacts(source,log=()=>{},previewCache,context={}) {
   await checkPinned(source);
-  return compile(source,log);
+  return compile(source,log,context);
 }
-export async function verifyBundle(bundle,log=()=>{}) {
+export async function verifyBundle(bundle,log=()=>{},expectedProfile) {
   const source=extractSource(bundle);
   const actual=new Map([...bundle].filter(([key])=>!key.startsWith("source/")));
   const sdk=await checkPinned(source);
-  const rebuilt=await compile(source,log);
+  const buildProfile = recordedProfile(source, actual, expectedProfile);
+  const rebuilt = await compile(source, log, {recipe: buildProfile});
+  stampProfile(rebuilt.files, source, buildProfile);
   const files=[];
   for(const path of [...new Set([...actual.keys(),...rebuilt.files.keys()])].sort()) {
     const a=actual.get(path),b=rebuilt.files.get(path);
@@ -62,7 +65,7 @@ export async function verifyBundle(bundle,log=()=>{}) {
   }
   const matched=files.filter(f=>f.status==="match").length;
   const changed=files.length-matched, ok=changed===0;
-  return {account:rebuilt.account,source:await fingerprint(source),release:await fingerprint(actual),locked:true,sdk,files,ok,
+  return {buildProfile,account:rebuilt.account,source:await fingerprint(source),release:await fingerprint(actual),locked:true,sdk,files,ok,
     status:ok?"verified":"mismatch",summary:ok?matched+" files match the rebuild":changed+" files differ",
     errors:[],counts:{matched,changed,unverified:0,generated:files.filter(f=>f.kind==="generated"&&f.status==="match").length}};
 }

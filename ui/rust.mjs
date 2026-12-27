@@ -42,7 +42,7 @@ async function toolchain() {
  * @param {string} source
  * @returns {Promise<Uint8Array>} The linked module. Errors include rustc diagnostics.
  */
-export async function compileRust(source, plan = new Map(), sources = new Map(), debugPath) {
+export async function compileRust(source, plan = new Map(), sources = new Map(), debugPath, optLevel) {
   if (typeof source !== "string")
     throw new TypeError("Expected Rust source text.");
   const [compiler, libs] = await toolchain();
@@ -94,10 +94,11 @@ export async function compileRust(source, plan = new Map(), sources = new Map(),
       "--color",
       "never",
       "-Cpanic=abort",
+      "-Copt-level=" + (optLevel ?? (debugPath ? "0" : "1")),
       ...(debugPath
-        ? ["-Copt-level=0", "-Cdebuginfo=2", "-Cdwarf-version=4", "-Cstrip=none",
+        ? ["-Cdebuginfo=2", "-Cdwarf-version=4", "-Cstrip=none",
            ...(id ? [] : ["--crate-name", "pside_debug"])]
-        : ["-Copt-level=1"]),
+        : []),
       // A freestanding library needs no WASI startup object or libc.
       "-Clink-self-contained=no",
       ...(plan.size?["-Ldependency=/work"]:[]),

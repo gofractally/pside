@@ -501,16 +501,16 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
 // For projects with explicit crate declarations, the caller supplies the
 // resolved local units. The compiler, standard library, macros, Filesystem
 // and linker are exactly the same as for the installed Cargo profiles.
-export async function unitDriver(project, log = () => {}) {
+export async function unitDriver(project, log = () => {}, {recipe,cache} = {}) {
   const graph = JSON.parse(text.decode(await read("manifest.json")));
   const driver = await driverRuntime({
-    project, graph, log, tools: await cargoTools(), attempt: {},
+    project, graph, log, tools: await cargoTools(), attempt: {}, recipe, cache,
     units: new Map(), projectRoot: "/work/application",
   });
   return { graph, driver };
 }
 
-async function driverRuntime({project, graph, tools, log, attempt, cache, debugCrates,
+async function driverRuntime({project, graph, tools, log, attempt, cache, debugCrates, recipe,
                               units, account, funding, projectRoot}) {
   const fs = volume();
   const count = attempt.prefetch
@@ -548,11 +548,14 @@ async function driverRuntime({project, graph, tools, log, attempt, cache, debugC
   }) {
     const crate = name.replaceAll("-", "_");
     const parts = version.split(".");
+    // DWARF paths are relative to the working directory. Keep each crate's
+    // source prefix so two src/lib.rs files resolve to different editor tabs.
+    const cwd = recipe?.name === "debug" ? projectRoot : dir;
     const kv = {
       RUST_SYSROOT: "/sysroot",
       TMPDIR: "/tmp",
-      PSISERVE_WASM_CWD: dir,
-      PWD: dir,
+      PSISERVE_WASM_CWD: cwd,
+      PWD: cwd,
       HOME: "/work",
       LANG: "C",
       CARGO: "/sdk/cargo",
@@ -574,9 +577,9 @@ async function driverRuntime({project, graph, tools, log, attempt, cache, debugC
       OUT_DIR: "/out",
       TARGET: target,
       HOST: target,
-      PROFILE: "release",
+      PROFILE: recipe?.name ?? "release",
     };
-    const debug = debugCrates?.has(name);
+    const debug = recipe?.name === "debug" || debugCrates?.has(name);
     const args = [
       "rustc",
       "--sysroot",
@@ -589,7 +592,7 @@ async function driverRuntime({project, graph, tools, log, attempt, cache, debugC
       "--crate-type",
       type,
       "-Clink-arg=--import-undefined",
-      debug ? "-Copt-level=0" : "-Copt-level=s",
+      "-Copt-level=" + (recipe?.optLevel ?? (debug ? "0" : "s")),
       "-Ccodegen-units=1",
       "-Cembed-bitcode=no",
       ...(debug ? ["-Cdebuginfo=2", "-Cdwarf-version=4", "-Cstrip=none"] : ["-Cstrip=symbols"]),
@@ -643,6 +646,8 @@ async function driverRuntime({project, graph, tools, log, attempt, cache, debugC
   const wrapper = await read("service.rs");
   return {
     root: projectRoot,
+    debug: recipe?.name === "debug",
+    optLevel: recipe?.optLevel,
     units,
     fs,
     tools,
@@ -708,7 +713,7 @@ async function driverRuntime({project, graph, tools, log, attempt, cache, debugC
         service: "@" + name,
       });
       log("Link  " + name + " · service ABI");
-      const linked = tools.service(wasm, !!debugCrates);
+      const linked = tools.service(wasm, recipe?.name === "debug" || !!debugCrates);
       failUnless(
         WebAssembly.validate(linked),
         "Invalid linked service " + name,

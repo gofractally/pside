@@ -58,13 +58,21 @@
           <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg
         >Source
       </button>
-      <button
-        id="build"
-        class="primary"
-        title="Build and preview (⌘/Ctrl + Enter)"
-      >
-        <svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" /></svg>Build
-      </button>
+      <div id="build-controls" role="group" aria-label="Build and preview">
+        <select id="build-profile" aria-label="Build profile" title="Choose a build profile">
+          <option value="release">Release</option>
+          <option value="debug">Debug</option>
+          <option value="edit">Configure…</option>
+          <option value="" disabled hidden>Invalid</option>
+        </select>
+        <button
+          id="build"
+          class="primary"
+          title="Build and preview (⌘/Ctrl + Enter)"
+        >
+          <svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" /></svg>Build
+        </button>
+      </div>
       <button id="deploy" title="Build and review for the App Store" disabled>
         <svg viewBox="0 0 24 24">
           <path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6" /></svg
@@ -391,6 +399,22 @@
     <dialog id="editor-settings" aria-labelledby="setting-title">
       <button class="plain dismiss" aria-label="Close editor settings" id="close-settings">×</button>
       <h2 id="setting-title">Editor settings</h2>
+      <fieldset id="project-profiles">
+        <legend>Project build profiles</legend>
+        <label>Default build
+          <select id="profile-default">
+            <option value="release">Release</option>
+            <option value="debug">Debug</option>
+          </select>
+        </label>
+        <label>Debug optimization <select id="debug-opt"></select></label>
+        <label>Release optimization
+          <select id="release-opt"><option value="">Compiler default</option></select>
+        </label>
+        <p>Optimization applies to Rust and C++ Wasm. F5 uses Debug with source lines. Level 0 keeps stepping closest to the source.</p>
+        <button id="save-profiles" class="primary">Save project defaults</button>
+        <p id="profile-status" role="status">Saves build-profiles.json in this project.</p>
+      </fieldset>
       <label class="setting-row">Key bindings
         <select id="binding"><option value="standard">Standard</option><option value="vim">Vim</option></select>
       </label>

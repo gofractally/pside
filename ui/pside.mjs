@@ -16,6 +16,7 @@ import { parseArgs } from "node:util";
 import { home, readTree, createTree, publish, serve } from "./host.mjs";
 import { safePath, byteCount, textFile, fingerprint } from "./files.mjs";
 import { createProject, localInput } from "./project.mjs";
+import { profileName, recordedProfile, outputProfile } from "./build-profiles.mjs";
 import { checkPinned as checkSDK, toolchain, lockPath, record, recordText } from "./pinned.mjs";
 
 async function writeSame(file, bytes) {
@@ -127,7 +128,7 @@ async function verifyApp(path, opts) {
       files = await candidate(path);
     }
     const {verifyBundle}=await toolchain(files);
-    result = await verifyBundle(files, log);
+    result = await verifyBundle(files, log, opts.profile);
     result.bundle = await fingerprint(files);
     if (cid) result.cid = cid;
   } catch (err) {
@@ -170,13 +171,15 @@ const usage = `PsiDE   Psi Development Environment
   pside new DIR [--template react|rust|cpp] [--account NAME]
   pside new DIR --example headcount|gate|tickets
   pside lock DIR
-  pside verify APP_DIR|APP.zip [--report json]
+  pside debug DIR --module PATH.wasm --method NAME [--args ARRAY] [--breakpoint FILE:LINE]
+  pside locate APP_DIR|APP.zip --module PATH.wasm --offset HEX_OR_DECIMAL
+  pside verify APP_DIR|APP.zip [--profile debug|release] [--report json]
   pside verify @account --network https://network.tld [--report json]
   pside verify SOURCE_DIR --record FILE
   pside schema embed|extract|verify ...
   pside view DIR [FILE]
   pside edit DIR FILE
-  pside build DIR [--out NEW_DIR] [--release] [--clean] [--clear-cache]
+  pside build DIR [--profile debug|release] [--out NEW_DIR] [--release] [--clean] [--clear-cache]
   pside deps list|check|add|update|remove|bindings|export|vendor DIR [--account NAME] [--methods NAMES] [--network ORIGIN | --source DIR] [--out NEW_DIR]
   pside deploy RELEASE_DIR --node URL --account NAME [--sign KEYFILE] [--list] [--apply]
 Locked builds and agent checks share a compiler cache. Set PSIDE_CACHE_DIR to an absolute path to override its location.
@@ -238,6 +241,12 @@ async function main() {
       "template",
       "record",
       "report",
+      "module",
+      "offset",
+      "args",
+      "method",
+      "breakpoint",
+      "profile",
       "network",
       "out",
     ].map((k) => [k, { type: "string" }]),
@@ -249,6 +258,34 @@ async function main() {
     positionals: [verb, dir, file, ...rest],
   } = parseArgs({ allowPositionals: true, options: opt });
   if (!verb || v.help) return console.log(usage);
+  if (v.profile !== undefined) {
+    if (verb !== "build" && verb !== "verify") throw Error("--profile requires build or verify.");
+    profileName(v.profile);
+  }
+  if (verb === "debug") {
+    if (!dir || file || !v.module || !v.method ||
+        Object.keys(v).some(k => !["args", "method", "breakpoint", "module"].includes(k)))
+      throw Error("Use debug DIR --module PATH.wasm --method NAME [--args ARRAY] [--breakpoint FILE:LINE].");
+    const { debugCommand } = await import("./debug-cli.mjs");
+    return debugCommand(await readTree(dir), v, message => console.log(clean(message)));
+  }
+  if (v.args !== undefined || v.method !== undefined || v.breakpoint !== undefined)
+    throw Error("--args, --method and --breakpoint require debug.");
+  if (verb === "locate") {
+    if (!dir || file || Object.keys(v).some(key => !["module", "offset"].includes(key)) ||
+        !v.module?.endsWith(".wasm") || v.module.startsWith("source/") ||
+        !/^(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(v.offset ?? ""))
+      throw Error("Use locate BUNDLE --module PATH.wasm --offset HEX_OR_DECIMAL.");
+    const bundle = await candidate(dir);
+    const source = (await toolchain(bundle)).extractSource(bundle);
+    recordedProfile(source, bundle, "debug");
+    const wasm = bundle.get(safePath(v.module));
+    if (!wasm) throw Error("No such module in the debug build.");
+    const { sourceLocation } = await import("./debug-probes.mjs");
+    const site = await sourceLocation(wasm, source, Number(v.offset));
+    return console.log(clean(site.path + ":" + site.line + ":" + site.column + "  " + site.name));
+  }
+  if (v.offset !== undefined || v.module !== undefined) throw Error("--offset and --module require locate.");
   if (verb !== "build" && (v.clean || v["clear-cache"]))
     throw Error("--clean and --clear-cache are build options. Verify always builds clean.");
   if (verb !== "web" && v["ai-model"] !== undefined)
@@ -263,7 +300,7 @@ async function main() {
   if (!dir || rest.length || (file && !["view", "edit"].includes(verb)))
     throw Error(usage);
   if (verb === "verify" && v.record === undefined) {
-    if (Object.keys(v).some((k) => !["network", "report"].includes(k)))
+    if (Object.keys(v).some((k) => !["network", "report", "profile"].includes(k)))
       throw Error("Use verify BUNDLE [--network ORIGIN] [--report json].");
     return verifyApp(dir, v);
   }
@@ -298,6 +335,8 @@ async function main() {
   }
   const files = verb === "deploy" ? await candidate(dir) : await readTree(dir);
   if (verb === "deploy") {
+    if (files.has(outputProfile))
+      recordedProfile((await toolchain(files)).extractSource(files), files, "release");
     const hash = await fingerprint(files);
     if (!files.has("psibase.json"))
       throw Error("Choose the built release folder.");
@@ -352,11 +391,13 @@ async function main() {
   }
   if (verb !== "build" && verb !== "verify") throw Error(usage);
   const checkingRecord = verb === "verify";
+  const previous = checkingRecord ? JSON.parse(await readFile(v.record, "utf8")) : undefined;
   const sdk =
     files.has("pside.lock") || checkingRecord ? await checkSDK(files) : null;
   const { buildWithArtifacts, withSource } = await toolchain(files);
   const built = await buildWithArtifacts(files, console.log, undefined, {
     sdk,
+    buildProfile: v.profile ?? previous?.buildProfile?.name,
     clean: checkingRecord || !!v.clean,
     clearCache: !!v["clear-cache"],
   });
@@ -385,7 +426,6 @@ async function main() {
     );
   if (checkingRecord) {
     const { isDeepStrictEqual } = await import("node:util");
-    const previous = JSON.parse(await readFile(v.record, "utf8"));
     let matched = hash;
     if (!isDeepStrictEqual(previous, receipt)) {
       // Earlier detached records fingerprinted only the compiled files.
@@ -419,7 +459,8 @@ async function main() {
     console.log("Git " + source.commit + "\nBuild record " + path);
   }
   console.log(
-    "Built " + dest + "  " + byteCount(out) + " bytes\nRelease " + hash,
+    "Built " + dest + "  " + byteCount(out) + " bytes\n" +
+      (built.buildProfile.name === "debug" ? "Debug " : "Release ") + hash,
   );
 }
 main().catch((e) => {

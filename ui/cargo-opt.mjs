@@ -75,16 +75,18 @@ async function tool() {
   return compiler;
 }
 
-export async function optimizeService(input) {
+export async function optimizeService(input, optLevel) {
   if (!(input instanceof Uint8Array) || input.length < 8)
     throw Error("Expected a linked service module.");
+  if (optLevel === "0") return input;
+  const flags = optLevel ? ["-O" + optLevel, ...optimizationFlags.slice(2)] : optimizationFlags;
   optimizer ??= tool().catch((error) => {
     optimizer = undefined;
     throw error;
   });
   const { output } = await invoke(
     await optimizer,
-    ["/input.wasm", ...optimizationFlags, "-o", "/output.wasm"],
+    ["/input.wasm", ...flags, "-o", "/output.wasm"],
     input,
   );
   if (!output?.length) throw Error("Binaryen produced no service module.");

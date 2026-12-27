@@ -134,6 +134,7 @@ export async function buildAppStoreRust(
   source,
   log = () => {},
   destination = "appstore",
+  {recipe,cache} = {},
 ) {
   // App Store listing actions require the canonical service.
   // Renaming this privileged service cannot create a standalone store.
@@ -209,6 +210,7 @@ export async function buildAppStoreRust(
   const publication = "client-plugin/api/schema.bin";
   project.set(publication, new Uint8Array());
   const driver = await lockedDriver({
+    recipe, cache,
     project,
     projectRoot: "/work/AppStore",
     graph,
@@ -246,16 +248,17 @@ export async function buildAppStoreRust(
   // The same pinned Binaryen pass keeps the plugin below Files' 1 MiB
   // single-chunk upload limit. The linked client already passed its ABI check.
   const plugin = tools.client(
-    await driver.compile("appstore-client-plugin", "cdylib"),
+    await driver.compile("appstore-client-plugin", "cdylib"), driver.debug,
   );
-  out.set("client/client-plugin.wasm", await optimizeService(plugin));
+  out.set("client/client-plugin.wasm", driver.debug ? plugin : await optimizeService(plugin, driver.optLevel));
   const services = await driver.batch([
     ["appstore", "service"],
     ["r-appstore", "query"],
   ], async ([name, role]) => {
     const linked = await driver.service(name);
+    if (driver.debug) return ["server/" + role + ".wasm", linked];
     log("wasm-opt  " + name);
-    return ["server/" + role + ".wasm", tools.finish(await optimizeService(linked))];
+    return ["server/" + role + ".wasm", tools.finish(await optimizeService(linked, driver.optLevel))];
   });
   for (const [path, data] of services) out.set(path, data);
   for (const [name, data] of out)

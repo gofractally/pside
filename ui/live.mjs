@@ -56,7 +56,10 @@ export async function createLab(
   if (!(plugin instanceof Uint8Array) || !plugin.length)
     throw Error("Missing client/client-plugin.wasm");
   const tickets = account === "tickets";
-  const names = [account, account + "+1"];
+  // The debugger can stage a self-serving unit. Ordinary previews still
+  // require a query companion. The VM checks both forms on boot.
+  const single = observer && !tickets && services && Object.keys(services).length === 1;
+  const names = single ? [account] : [account, account + "+1"];
   if (tickets) names.push("verify-tkt");
   if (
     (!tickets || services !== undefined) &&

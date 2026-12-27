@@ -1,3 +1,4 @@
+import { recordedProfile, stampProfile } from "../build-profiles.mjs";
 // Source-only projects with a static site and explicitly declared Rust crates.
 // Runs in the editor worker and in the command line kit. Only the installed
 // compiler and its checked SDK libraries execute during the build.
@@ -54,7 +55,7 @@ function site(project) {
   }
   return { files, account };
 }
-async function compile(project, log) {
+async function compile(project, log, context) {
   const out = site(project);
   if (json(project, "pside.json").web !== undefined) {
     const { buildUnitWeb } = await import("./unit-web.mjs");
@@ -62,7 +63,7 @@ async function compile(project, log) {
   }
   const { unitDriver } = await import("./unit-driver.mjs");
   const { compileUnits } = await import("./units.mjs");
-  const { driver, graph } = await unitDriver(project, log);
+  const { driver, graph } = await unitDriver(project, log, context);
   const outputs = await compileUnits(project, driver, graph, log);
   for (const [p, b] of outputs) {
     safePath(p);
@@ -71,11 +72,11 @@ async function compile(project, log) {
   }
   return out;
 }
-export async function buildWithArtifacts(source, log = () => {}) {
+export async function buildWithArtifacts(source, log = () => {}, previewCache, context = {}) {
   await checkSDK(source);
-  return compile(source, log);
+  return compile(source, log, context);
 }
-export async function verifyBundle(bundle, log = () => {}) {
+export async function verifyBundle(bundle, log = () => {}, expectedProfile) {
   const report = {
     account: null,
     source: null,
@@ -95,7 +96,9 @@ export async function verifyBundle(bundle, log = () => {}) {
     report.sdk = await checkSDK(source);
     report.locked = true;
     log("Clean rebuild with SDK " + report.sdk.slice(0, 12));
-    const rebuilt = await compile(source, log);
+    report.buildProfile = recordedProfile(source, actual, expectedProfile);
+    const rebuilt = await compile(source, log, {recipe: report.buildProfile});
+    stampProfile(rebuilt.files, source, report.buildProfile);
     report.account = rebuilt.account;
     for (const path of [...new Set([...actual.keys(), ...rebuilt.files.keys()])].sort()) {
       const a = actual.get(path),

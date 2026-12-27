@@ -12,7 +12,7 @@ const worker = () =>
 const decode = (b) => new TextDecoder().decode(b);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function createAgentChain(progress = () => {}, spawn = worker) {
+export function createAgentChain(progress = () => {}, spawn = worker, { debugUnits = false } = {}) {
   let ledger,
     serial = 0;
   function dispose() {
@@ -23,10 +23,9 @@ export function createAgentChain(progress = () => {}, spawn = worker) {
     signal?.throwIfAborted();
     if (ledger?.tree === tree) return ledger;
     dispose();
-    const cargo =
-      tree.has("pside.json") &&
-      JSON.parse(decode(tree.get("pside.json"))).cargo;
-    if (!cargo) return null;
+    const manifest = tree.has("pside.json") && JSON.parse(decode(tree.get("pside.json")));
+    const units = debugUnits && ["network-v1", "units-v1"].includes(manifest?.format);
+    if (!manifest?.cargo && !units) return null;
     const node = spawn();
     let built,
       boot,
@@ -153,7 +152,8 @@ export function createAgentChain(progress = () => {}, spawn = worker) {
       node.postMessage({ seq: ++serial, files: tree, nativePreview: true, buildThreads: buildThreads() });
       await until(() => built, signal, 480000);
       const { account, files } = built;
-      const names = [account, account + "+1"];
+      const names = [account];
+      if (!units || files.has("server/" + account + "+1.wasm")) names.push(account + "+1");
       if (account === "tickets") {
         names.push("verify-tkt");
         passes = createPassBroker();

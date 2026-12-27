@@ -1358,7 +1358,7 @@ dialog input {
   user-select: all;
   color: #bccee0;
 }
-@media (max-width: 1190px) {
+@media (max-width: 1240px) {
   header #saved {
     display: none;
   }
@@ -3229,4 +3229,71 @@ article.show-api > #ts-tools:not([hidden]) {display:none}
 @media(max-width:410px) {
   #mobile button {font-size:10.5px;padding-inline:2px}
   #workspace-start .start-bar {flex-wrap:wrap;height:auto;min-height:58px}
+}
+
+/* Keep the build action and its session profile together when tools wrap. */
+#build-controls {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+#build-profile {
+  width: 90px;
+  font-size: 12px;
+  padding: 6px 5px;
+  border-radius: 7px 0 0 7px;
+  border-right: 0;
+}
+#build-profile:focus-visible { z-index: 1; }
+#build-profile[data-profile="debug"] {
+  color: #ffda98;
+  border-color: #8d6c39;
+  background: #30291e;
+}
+#build-controls #build { border-radius: 0 7px 7px 0; }
+#project-profiles {
+  min-width: 0;
+  border: 1px solid #354852;
+  border-radius: 10px;
+  margin: 16px 0 0;
+  padding: 6px 16px 14px;
+}
+#project-profiles legend { font-weight: 600; padding: 0 6px; color: var(--accent); }
+#project-profiles label {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.1fr);
+  align-items: center;
+  margin-top: 8px;
+  gap: 6px;
+}
+#project-profiles select { min-width: 0; padding-inline: 6px; }
+#project-profiles p { font-size: 13px; }
+#profile-status { margin: 9px 0 0; }
+#profile-status.error { color: #ffb7a7; }
+@media (min-width: 811px) and (max-width: 970px) {
+  header button svg { display: none; }
+  header button { padding-inline: 6px; white-space: nowrap; }
+  header .project select { max-width: clamp(90px, calc(100vw - 720px), 132px); }
+}
+@media (max-width: 810px) {
+  header { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); }
+  header .spacer { display: none; }
+  header .word { grid-column: 1 / 4; margin-right: 0; }
+  header .project { grid-column: 4 / 8; }
+  header .project select { width: 100%; max-width: 100%; }
+  header .word[hidden] + .project { grid-column: 1 / 8; }
+  header #new-project { grid-column: 8 / 10; }
+  header #lab { grid-column: 10 / 13; }
+  header #open, header #save { grid-column: span 2; white-space: nowrap; padding-inline: 0; }
+  #build-controls { grid-column: span 5; }
+  #build-profile { min-width: 0; flex: 1; padding-inline: 2px; }
+  #build-controls #build { flex: 0 0 39%; grid-column: auto; }
+  header #deploy { grid-column: span 3; }
+}
+@media (max-width: 570px) {
+  header #open svg, header #save svg, header #build svg { display: none; }
+}
+@media (max-width: 400px) {
+  #project-profiles { padding-inline: 10px; }
+  #project-profiles label { grid-template-columns: 1fr; }
 }

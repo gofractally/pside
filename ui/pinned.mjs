@@ -1,5 +1,6 @@
 // The installed SDK is the only build environment. Never select executable
 // code from a project or from a publisher-supplied bundle.
+import { outputProfile, recordedProfile, resolveBuildProfile, stampProfile } from "./build-profiles.mjs";
 import { wasmSizeCheck } from "./wasm-size.mjs";
 import * as base from "./provenance.mjs";
 export { recordText } from "./provenance.mjs";
@@ -31,8 +32,10 @@ export async function checkPinned(files, read) {
   return checkPinned(files, read);
 }
 
-export async function record(files, ...args) {
-  return { ...await base.record(files, ...args), profile:profile(files) };
+export async function record(files, result, ...args) {
+  const buildProfile = recordedProfile(files, result.files);
+  return { ...await base.record(files, result, ...args), profile:profile(files),
+    ...(result.files.has(outputProfile) && {buildProfile}) };
 }
 
 function installedToolchain(files) {
@@ -60,10 +63,24 @@ export async function toolchain(files) {
   const kit = await installedToolchain(files);
   return {
     ...kit,
-    async buildWithArtifacts(source, log = () => {}, ...args) {
-      const check = wasmSizeCheck(source);
-      const built = await kit.buildWithArtifacts(source, log, ...args);
-      check(built.files, log);
+    async buildWithArtifacts(source, log = () => {}, previewCache, options = {}) {
+      const recipe = resolveBuildProfile(source, options.buildProfile);
+      log("Profile  " + recipe.name + " · optimization " + (recipe.optLevel ?? "compiler default") +
+        (recipe.name === "debug" ? " · DWARF 4" : ""));
+      const check = recipe.name === "release" ? wasmSizeCheck(source) : undefined;
+      const context = { ...options, recipe };
+      if (packageProfile(source)) {
+        if (options.clean) log("Cache  Clean build");
+        if (options.clearCache || (options.sdk && !options.clean)) {
+          const { compilerCache } = await import("./compiler-cache.mjs");
+          const manifest = JSON.parse(new TextDecoder().decode(source.get("pside.json")));
+          context.cache = await compilerCache({...context, extensions:manifest.network?.extensions}, log);
+        }
+      }
+      const built = await kit.buildWithArtifacts(source, log, previewCache, context);
+      stampProfile(built.files, source, recipe);
+      built.buildProfile = recipe;
+      check?.(built.files, log);
       return built;
     },
   };

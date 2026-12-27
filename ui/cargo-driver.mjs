@@ -486,7 +486,7 @@ export async function loadClang(load = bytes) {
   );
   return clang;
 }
-export async function cargoDriver(project, log = () => {}, attempt = {}, cache, debugCrates) {
+export async function cargoDriver(project, log = () => {}, attempt = {}, cache, debugCrates, recipe) {
   // A debug build has a separate driver lifetime. It can never read or write
   // release cache entries, even if a caller accidentally passed a cache.
   if (debugCrates) cache = undefined;
@@ -498,7 +498,7 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
   const funding=account!=="tickets";
   const projectRoot = funding ? "/work/"+account[0].toUpperCase()+account.slice(1) : root;
   return lockedDriver({
-    project, projectRoot, graph, units, tools, log, attempt, cache, debugCrates, account,
+    project, projectRoot, graph, units, tools, log, attempt, cache, debugCrates, recipe, account,
   });
 }
 
@@ -506,7 +506,7 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
 // for additional SDK profiles. The trusted profile resolves the unit graph
 // and selects the files visible to rustc before calling this entry point.
 export async function lockedDriver({
-  project, projectRoot, graph, units, tools, log, attempt = {}, cache, debugCrates,
+  project, projectRoot, graph, units, tools, log, attempt = {}, cache, debugCrates, recipe,
   account, source = isCargoSource,
 }) {
   const funding = account !== "tickets";
@@ -550,11 +550,14 @@ export async function lockedDriver({
   }) {
     const crate = name.replaceAll("-", "_");
     const parts = pkgVersion.split(".");
+    // DWARF paths are relative to the working directory. Keep each crate's
+    // source prefix so two src/lib.rs files resolve to different editor tabs.
+    const cwd = recipe?.name === "debug" ? projectRoot : dir;
     const kv = {
       RUST_SYSROOT: "/sysroot",
       TMPDIR: "/tmp",
-      PSISERVE_WASM_CWD: dir,
-      PWD: dir,
+      PSISERVE_WASM_CWD: cwd,
+      PWD: cwd,
       HOME: "/work",
       LANG: "C",
       CARGO: "/sdk/cargo",
@@ -576,9 +579,9 @@ export async function lockedDriver({
       OUT_DIR: outDir,
       TARGET: target,
       HOST: target,
-      PROFILE: "release",
+      PROFILE: recipe?.name ?? "release",
     };
-    const debug = debugCrates?.has(name);
+    const debug = recipe?.name === "debug" || debugCrates?.has(name);
     const args = [
       "rustc",
       "--sysroot",
@@ -591,7 +594,7 @@ export async function lockedDriver({
       "--crate-type",
       type,
       "-Clink-arg=--import-undefined",
-      debug ? "-Copt-level=0" : "-Copt-level=s",
+      "-Copt-level=" + (recipe?.optLevel ?? (debug ? "0" : "s")),
       "-Ccodegen-units=1",
       "-Cembed-bitcode=no",
       ...(debug ? ["-Cdebuginfo=2", "-Cdwarf-version=4", "-Cstrip=none"] : ["-Cstrip=symbols"]),
@@ -653,6 +656,8 @@ export async function lockedDriver({
   const wrapper = await read("service.rs");
   return {
     root: projectRoot,
+    debug: recipe?.name === "debug",
+    optLevel: recipe?.optLevel,
     units,
     fs,
     tools,
@@ -736,7 +741,7 @@ export async function lockedDriver({
         service: "@" + name,
       });
       log("Link  " + name + " · service ABI");
-      const linked = tools.service(wasm, !!debugCrates);
+      const linked = tools.service(wasm, recipe?.name === "debug" || !!debugCrates);
       failUnless(
         WebAssembly.validate(linked),
         "Invalid linked service " + name,

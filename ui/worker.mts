@@ -26,6 +26,7 @@ type LabCommand =
 export interface WorkerRequest {
   seq?: number | string;
   reply?: number;
+  buildProfile?: "debug" | "release";
   buildThreads?: number | "auto";
   debug?: DebugCommand;
   files?: SourceFiles;
@@ -214,6 +215,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       previewCache,
       {
         sdk,
+        buildProfile: e.data.buildProfile,
         clean: e.data.clean === true,
         clearCache: e.data.clearCache === true,
       },
@@ -221,7 +223,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     output.files = withSource(files, output.files);
     postMessage({
       seq,
-      line: "Source snapshot · " + files.size + " files · included in release",
+      line: "Source snapshot · " + files.size + " files · included in build",
     });
     const profile =
       files.has("pside.json") &&

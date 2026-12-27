@@ -31,7 +31,7 @@ async function execute(module, fs, args) {
       args[0] + " · " + (output.trim() || failure.message || "failed"),
     );
 }
-export async function compileCpp(source, project = new Map(), debugPath) {
+export async function compileCpp(source, project = new Map(), debugPath, optLevel) {
   tools ??= Promise.all(
     ["clang", "wasm-ld"].map(async (name) =>
       WebAssembly.compile(await bytes("cpp/" + name + ".wasm")),
@@ -60,7 +60,8 @@ export async function compileCpp(source, project = new Map(), debugPath) {
     "-nostdinc",
     ...include,
     "-Werror=date-time",
-    ...(debugPath ? ["-O0", "-g", "-gdwarf-4"] : ["-O1"]),
+    "-O" + (optLevel ?? (debugPath ? "0" : "1")),
+    ...(debugPath ? ["-g", "-gdwarf-4"] : []),
     "-c",
     entry,
     "-o",

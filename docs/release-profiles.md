@@ -1,15 +1,51 @@
-# What a build profile controls
+# Build profiles and source debugging
 
-A release links code compiled at two different times. The SDK maintainer builds the common Rust libraries once. The project build compiles the application using a locked toolchain. Reusing libraries saves every project a large Rust build, including on phones. It also means that an application flag cannot recompile functions already stored as object code in an archive. Rust can still specialize generic code within the application.
+The toolbar selector changes the current build. To make that choice portable, use **Editor settings**, set the default profile and each optimization level, then choose **Save project defaults**. Commit the resulting `build-profiles.json` beside `pside.json` and `pside.lock`. All settings are optional.
 
-| Build | How the compiler selects optimization |
-| --- | --- |
-| Precompiled release SDK | The object-code recipe uses Rust level 1 for `psibase`. The manifest records the level, code generation units and archive digest. A separately qualified bitcode kit can defer optimization until linking. |
-| Network or units release | The project Rust driver uses `-Copt-level=s` for size and strips symbols. The standalone Rust module driver defaults to level 1. |
-| Debugger | Supported targets are compiled separately with symbols and level 0. The debugger currently selects single modules or supported Cargo components. There is no general debug selector for network and units projects. |
-| Browser plugin tests | The test compiler disables optimization on project library units to accommodate WebKit. The same test profile runs on both engines. Measure deployable artifacts with **Build**. |
+```json
+{
+  "default": "release",
+  "debug": { "optLevel": "0" },
+  "release": { "optLevel": "s" }
+}
+```
 
-Release verification reproduces the locked build. A debug session must never overwrite its outputs or silently change the flags used by Verify. An application-level optimization setting would need to participate in both the verified recipe and the compiler cache key. Changing a flag in a local Cargo profile does not change PsiDE's locked compiler invocations.
+Use `0`, `1`, `2`, `3`, `s` or `z`. The last two prioritize size. Unknown keys and invalid levels stop the build. The default profile is Release. With no explicit level the Release drivers retain their previous defaults, including level 1 for single modules and C++ services, and `s` for Rust packages. A level applies to project Rust and C++ and to the Release Binaryen pass where the service recipe uses it. Level 0 bypasses that optimization pass. Web-only projects keep their existing JavaScript build.
+
+Debug defaults to 0, retains DWARF 4 and skips stripping and post-link optimization. Higher optimization can combine source lines, inline calls or remove variables. Use level 0 when you need precise stepping. Release applies `wasm-size.json` limits. Debug can be exported locally and can exceed those limits. Switch back to Release for deployment.
+
+## Run a Debug build
+
+In the editor, select a Rust or C++ file, set a breakpoint and open Debug. Choose an exported function and supply its arguments, or use the local chain scenario for a supported app. F5 uses the project's Debug settings regardless of the toolbar selection. The execution probes exist only in the debugging session.
+
+For a Rust template with account `demo`, set `CLPSI_PSIDE_SDK` to the absolute path of the trusted kit. Use a fresh output directory outside the project for each build.
+
+```sh
+clpsi pside build . --profile debug --out ../debug
+clpsi pside debug . --module site/tables.wasm --method tables --args '[13,6]' --breakpoint services/demo.rs:14
+clpsi pside verify ../debug --profile debug
+clpsi pside build . --profile release --out ../release
+clpsi pside verify ../release
+```
+
+The CLI debugger compiles the project's Debug target and runs a standalone Wasm export or callable worker. It prints the source stop and continues to the result or trap. Arguments are numbers or i64 strings such as `"42n"`. The native runner limits compilation and tracing together to 120 seconds. Use the editor for interactive stepping, variables and supported service or plugin scenarios. Test suites use their own compiler settings.
+
+For an existing stack trace, use the Wasm **file byte offset** from the exact uninstrumented Debug build. For example, `clpsi pside locate ../debug --module site/tables.wasm --offset 0x16b` reads a folder or ZIP without executing the module. Replace the sample offset with the one from your trace. A compiler or SDK frame can lack project source. Try the caller in that case. A runtime trap reports the last project statement reached.
+
+## Reproduce a build
+
+The SDK lock selects the toolchain. Its precompiled libraries have their own optimization settings. The level-1 Psibase archive contains compiled object code. Project flags affect functions compiled in the project, including generic code instantiated there. Optimizing all precompiled dependencies together requires a compatible bitcode or rebuilt SDK.
+
+An explicit `--profile` overrides the project default for one command. The original sources, including settings, stay intact. Debug builds and configured projects carry a generated `build-profile.json` with the effective selection and level. Unconfigured Release bundles retain their original layout. The SDK profile in `pside.lock` identifies compiler inputs and remains separate from this build choice.
+
+Verify selects the recorded recipe, checks it against the source, rebuilds without caches and compares every file. Add `--profile release` to require a release specifically. The SDK, build profile, effective level and inputs separate compiler cache entries. `--clean` bypasses those entries. `--clear-cache` clears the shared compiler store. Changing only a project default leaves other profiles reusable.
+
+Run the editor and debugger regressions against an assembled kit with `PSIDE_SDK` set to its absolute path.
+
+```sh
+node --test tests/debug-profile.node.mts tests/runtime-assets.node.mts tools/network-sdk.test.mts
+node tools/browser-profiles.mts
+```
 
 ## Checking a new release SDK
 

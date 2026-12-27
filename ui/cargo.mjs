@@ -117,16 +117,16 @@ export function validateCargo(project, m, app) {
       );
   }
 }
-export async function buildCargo(project, log = () => {}, observe, cache) {
+export async function buildCargo(project, log = () => {}, observe, cache, recipe) {
   return withCargoInputs(
     (attempt) =>
-      compileCargo(project, log, attempt, observe ? undefined : cache),
+      compileCargo(project, log, attempt, observe ? undefined : cache, recipe),
     log,
     observe,
   );
 }
-async function compileCargo(project, log, attempt, cache) {
-  const driver = await cargoDriver(project, log, attempt, cache);
+async function compileCargo(project, log, attempt, cache, recipe) {
+  const driver = await cargoDriver(project, log, attempt, cache, undefined, recipe);
   const { root } = driver;
   const { account, modules, interfaces, paths, generator, generate, externs } =
     profile(JSON.parse(new TextDecoder().decode(project.get("pside.json"))));
@@ -173,19 +173,19 @@ async function compileCargo(project, log, attempt, cache) {
           "services/tickets.cpp",
           log,
           cache,
-          bindings,
+          bindings, driver.debug, driver.optLevel,
         );
       } else linked = await driver.service(name);
       const optimize = () => {
         log("wasm-opt  " + name + " · Binaryen 133");
-        return optimizeService(linked);
+        return optimizeService(linked, driver.optLevel);
       };
-      code = driver.tools.finish(
+      code = driver.debug ? linked : driver.tools.finish(
         cache
           ? await cache.run("wasm-opt " + name, ["wasm-opt"], linked, optimize)
           : await optimize(),
       );
-    } else code = driver.tools.client(await driver.compile(name, "cdylib"));
+    } else code = driver.tools.client(await driver.compile(name, "cdylib"), driver.debug);
     const records = new Map(
       Object.entries(interfaces[name]).map(([key, input]) => [
         key,

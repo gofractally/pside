@@ -264,3 +264,70 @@ export function observe(index, onSite) {
     });
   };
 }
+
+// One spelling for the live debugger and offline stack address lookups. Never
+// expose dependency sources or paths supplied by a module's own debug records.
+export function projectSourcePaths(files) {
+  const prefix = !files.has("pside.json") && files.has("source/pside.json")
+    ? "source/" : "";
+  return [...files.keys()]
+    .filter((p) => p.startsWith(prefix))
+    .map((p) => p.slice(prefix.length))
+    .filter((p) => /\.(?:rs|cpp|cc|cxx|hpp|h)$/.test(p) && !p.startsWith("deps/"));
+}
+
+// VM stack traces give a file offset. DWARF gives an offset from the start
+// of the code section payload (including the function count). Only take a
+// preceding statement from that exact function, never its preceding neighbor.
+function functionRange(wasm, offset) {
+  let pos = 8;
+  function u32() {
+    let value = 0;
+    for (let shift = 0; shift <= 28; shift += 7) {
+      const b = wasm[pos++];
+      if (b === undefined || (shift === 28 && b > 15)) break;
+      value += (b & 127) * 2 ** shift;
+      if (b < 128) return value;
+    }
+    throw Error("Invalid Wasm section size.");
+  }
+  while (pos < wasm.length) {
+    const id = wasm[pos++];
+    const length = u32();
+    const base = pos, end = pos + length;
+    if (end > wasm.length) throw Error("Truncated Wasm section.");
+    if (id === 10 && offset >= base && offset < end) {
+      const count = u32();
+      for (let i = 0; i < count && pos < end; ++i) {
+        const size = u32(), stop = pos + size;
+        if (stop > end) throw Error("Truncated Wasm function.");
+        if (offset >= pos && offset < stop) return { base, start: pos - base };
+        pos = stop;
+      }
+      break;
+    }
+    pos = end;
+  }
+  throw Error("The byte offset lies outside a Wasm function body.");
+}
+
+/** Resolve a file byte offset from a stack trace without running project code. */
+export async function sourceLocation(wasm, files, offset) {
+  if (!(wasm instanceof Uint8Array) || wasm.length > 96 * 1024 * 1024)
+    throw Error("Expected a Wasm module of at most 96 MiB.");
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= wasm.length)
+    throw Error("Byte offset outside this Wasm module.");
+  const { base, start } = functionRange(wasm, offset);
+  const { index } = await instrument(wasm, projectSourcePaths(files));
+  const pc = offset - base;
+  let site;
+  for (const candidate of index.sites) {
+    if (candidate.pc > pc) break;
+    if (candidate.pc >= start) site = candidate;
+  }
+  if (!site)
+    throw Error("No project statement at this offset in this function.");
+  const { path, line, column } = site;
+  const name = index.functions[site.function].name;
+  return { path, line, column, name, pc: site.pc, offset: base + site.pc };
+}
