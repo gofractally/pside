@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import process from "node:process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,19 +21,21 @@ async function check(psibase: unknown, options: Options = {}) {
     const worker = join(dir, "offline-worker.js");
     const marker = "// Network SDK offline assets (tools/network-sdk.mjs)\n// End network SDK assets";
     writeFileSync(worker, marker);
-    const archive = Buffer.from("archive fixture");
-    const sha256 = createHash("sha256").update(archive).digest("hex");
-    const manifest = Buffer.from(JSON.stringify({
+    const encoder = new TextEncoder();
+    const archive = encoder.encode("archive fixture");
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", archive));
+    const sha256 = Array.from(hash, n => n.toString(16).padStart(2, "0")).join("");
+    const manifest = encoder.encode(JSON.stringify({
       libraryProfiles: { psibase },
       files: [{ path: "/deps/libpsibase.rlib", sha256, size: archive.length }],
     }));
     const path = "sdk/cargo/manifest.json";
-    function install(file: string, data: Buffer) {
+    function install(file: string, data: Uint8Array) {
       writeFileSync(join(dir, "kit", file + (options.compressed ? ".br" : "")),
         options.compressed ? brotliCompressSync(data) : data);
     }
     install(path, manifest);
-    install("sdk/cargo/files/" + sha256, options.corruptArchive ? Buffer.alloc(archive.length) : archive);
+    install("sdk/cargo/files/" + sha256, options.corruptArchive ? new Uint8Array(archive.length) : archive);
     const inputs = new Map([[path, manifest]]);
     if (options.omitManifest) inputs.clear();
     const sdk = await fingerprint(inputs);
@@ -44,7 +46,7 @@ async function check(psibase: unknown, options: Options = {}) {
     }
     function run(...args: string[]) {
       const child = spawnSync(process.execPath, ["tools/network-sdk.mjs", "kit", ...args],
-        { cwd: dir, encoding: "utf8", timeout: 15000 });
+        { cwd: dir, encoding: "utf8", timeout: 15000, env: process.env });
       assert.ifError(child.error);
       assert.equal(child.signal, null);
       return child;
@@ -54,7 +56,7 @@ async function check(psibase: unknown, options: Options = {}) {
       assert.equal(readFileSync(worker, "utf8"), marker);
       return result.stderr;
     }
-    assert.notEqual(readFileSync(worker, "utf8"), marker);
+    assert.ok(readFileSync(worker, "utf8") !== marker);
     const verify = run();
     assert.equal(verify.status, 0, verify.stderr);
     return "";

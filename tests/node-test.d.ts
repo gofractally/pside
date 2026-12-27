@@ -24,13 +24,17 @@ declare module "node:child_process" {
   }): { error?: Error; signal: string | null; status: number | null; stdout: string; stderr: string };
 }
 declare module "node:fs" {
+  export function copyFileSync(source: URL, target: string): void;
   export function mkdtempSync(prefix: string): string;
   export function mkdirSync(path: string, options: { recursive: true }): string | undefined;
   export function readdirSync(path: string, options: { recursive: boolean }): string[];
   export function readFileSync(path: string, encoding: "utf8"): string;
-  export function writeFileSync(path: string, text: string): void;
+  export function writeFileSync(path: string, data: string | Uint8Array): void;
   export function rmSync(path: string, options?: { recursive: boolean; force: boolean }): void;
   export function symlinkSync(target: string, path: string): void;
+}
+declare module "node:zlib" {
+  export function brotliCompressSync(data: Uint8Array): Uint8Array;
 }
 declare module "node:path" {
   export function join(...parts: string[]): string;
