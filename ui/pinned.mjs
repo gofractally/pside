@@ -3,22 +3,29 @@
 import * as base from "./provenance.mjs";
 export { recordText } from "./provenance.mjs";
 
-const network = (files) => {
+const packageProfile = (files) => {
   const m = files?.get("pside.json") ?? files?.get("source/pside.json");
-  return m && JSON.parse(new TextDecoder("utf8", {fatal:true}).decode(m)).format === "network-v1";
+  if (!m) return null;
+  const def = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(m));
+  if (def.format !== "network-v1") return null;
+  return def.network?.interfaces !== undefined || def.network?.cpp !== undefined ? "system" : "network";
 };
 
 export function profile(files) {
-  return network(files) ? "network" : base.profile(files);
+  return packageProfile(files) ?? base.profile(files);
 }
 
 export function lockPath(files) {
-  return network(files) ? "network/sdk/network.lock" : "sdk/" + profile(files) + ".lock";
+  const kind = packageProfile(files);
+  return kind ? "network/sdk/" + kind + ".lock" : "sdk/" + profile(files) + ".lock";
 }
 
 export async function checkPinned(files, read) {
-  if (!network(files)) return base.checkSDK(files, read);
-  const { checkPinned } = await import("./network/network-pinned.mjs");
+  const kind = packageProfile(files);
+  if (!kind) return base.checkSDK(files, read);
+  const { checkPinned } = kind === "system"
+    ? await import("./network/system-pinned.mjs")
+    : await import("./network/network-pinned.mjs");
   return checkPinned(files, read);
 }
 
@@ -27,8 +34,12 @@ export async function record(files, ...args) {
 }
 
 export function toolchain(files) {
-  if (!network(files)) return import("./verify.mjs");
-  return import("./network/network-project.mjs").then(kit => ({
+  const kind = packageProfile(files);
+  if (!kind) return import("./verify.mjs");
+  const installed = kind === "system"
+    ? import("./network/system-project.mjs")
+    : import("./network/network-project.mjs");
+  return installed.then(kit => ({
     ...kit,
     verify(source, release, log) {
       const snapshot = new Map([...release].filter(([name]) => !name.startsWith("source/")));

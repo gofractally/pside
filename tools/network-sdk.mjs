@@ -3,6 +3,7 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { fingerprint, safePath } from "../ui/files.mjs";
 
@@ -10,11 +11,22 @@ const [sdkDir, change] = process.argv.slice(2);
 if (!sdkDir || (change && change !== "--update"))
   throw Error("Use node tools/network-sdk.mjs PATH_TO_PSIDE_KIT [--update]");
 const installed = resolve(sdkDir);
+// Mac bundles keep some inputs compressed at rest. Verify their logical
+// contents, just as the browser does after the host serves them.
+async function installedInput(name) {
+  const path = join(installed, safePath(name));
+  try {
+    return await readFile(path);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+    return brotliDecompressSync(await readFile(path + ".br"));
+  }
+}
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const net = join(root, "ui/network");
 const worker = join(root, "offline-worker.js");
 const read = async (name) => readFile(join(net, safePath(name)));
-for (const profile of ["units", "network"]) {
+for (const profile of ["units", "network", "system"]) {
   const lock = JSON.parse(await read("sdk/" + profile + ".lock"));
   const inputs = new Map();
   for (const name of JSON.parse(await read("sdk/" + profile + "-inputs.json"))) {
@@ -23,7 +35,7 @@ for (const profile of ["units", "network"]) {
       await read(name).catch(e => { if (e.code !== "ENOENT") throw e; });
     // A pure forwarding module is the installed file, not a second driver.
     const forward = local && /^export (?:\*|\{ default \}) from "\.\.\//.test(local.toString());
-    const bytes = local && !forward ? local : await readFile(join(installed, name));
+    const bytes = local && !forward ? local : await installedInput(name);
     inputs.set(name, bytes);
   }
   if (lock.profile !== "pside-" + profile || await fingerprint(inputs) !== lock.sdk)

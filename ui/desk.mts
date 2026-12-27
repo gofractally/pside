@@ -575,7 +575,7 @@ function projectName() {
 // full node can install services across independent system accounts.
 function isNetworkPackage() {
   try {
-    return files.has("pside.json") && profile(files) === "network";
+    return files.has("pside.json") && ["network", "system"].includes(profile(files));
   } catch {
     return false; // An incomplete edit is diagnosed by the compiler.
   }
@@ -1082,7 +1082,7 @@ function tree(reveal = false) {
   // The hosted offline panel can recommend a kit without reading project files.
   try {
     const kind = profile(files);
-    document.body.dataset.projectSdk = kind === "cargo" || kind === "network"
+    document.body.dataset.projectSdk = kind === "cargo" || kind === "network" || kind === "system"
       ? (info.service?.language === "cpp" ? "both" : "rust")
       : kind;
   } catch {
