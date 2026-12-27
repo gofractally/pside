@@ -91,6 +91,12 @@ export async function createPeerLab(s: Scenario) {
       });
       return worker.port2;
     },
+    shown(actor: string, value: boolean) {
+      sessions.get(actor)?.service.shown(value);
+    },
+    backgroundAllowed(actor: string, value: boolean) {
+      sessions.get(actor)?.service.backgroundAllowed(value);
+    },
     online(actor: string, on: boolean) {
       sessions.get(actor)?.service.online(on);
     },

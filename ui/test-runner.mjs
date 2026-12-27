@@ -366,7 +366,9 @@ export function testSession() {
             options.schema = files.get(schema);
             if (!options.schema?.length)
               throw Error("Missing message schema " + schema);
-            if (frameCache?.hash !== hash || frameCache.entry !== entry) {
+            const requested = scenario.frame.artifacts ?? [];
+            const key = [entry, ...requested].join("\n");
+            if (frameCache?.hash !== hash || frameCache.key !== key) {
               log("Compiling isolated browser clients · " + entry);
               const start = performance.now();
               const snapshot = new Map(files);
@@ -385,17 +387,31 @@ export function testSession() {
               // No fixture aliases, test clock or app-provided compiler hooks.
               snapshot.set(
                 "tests/pside.json",
-                encode(JSON.stringify({ entry: wrapper })),
+                encode(JSON.stringify({ entry: wrapper, artifacts: requested })),
               );
-              const { code } = await compile(snapshot, {}, signal, log);
+              const built = artifacts ?? (cache?.hash === hash ? cache.bundle.outputs : undefined);
+              const { code, outputs } = await compile(snapshot, { artifacts: built }, signal, log);
+              // Keep project service and plugin Wasm out of the opaque UI.
+              const selected = new Map();
+              let size = 0;
+              for (const path of requested) {
+                const bytes = outputs.get(path);
+                if (!bytes || bytes.length < 8 || new DataView(bytes.buffer, bytes.byteOffset).getUint32(0) !== 0x0061736d)
+                  throw Error("Invalid frame Wasm " + path);
+                size += bytes.byteLength;
+                if (size > 8 * 1024 * 1024) throw Error("Frame Wasm exceeds 8 MiB");
+                selected.set(path, bytes.slice());
+              }
               frameCache = {
                 hash,
-                entry,
+                key,
+                selected,
                 src: "data:text/javascript;base64," + base64(code),
               };
               result.compileMs += performance.now() - start;
             }
             options.src = frameCache.src;
+            options.frameArtifacts = frameCache.selected;
           }
           log(
             "Starting " + scenario.users?.length + " client frames · " + path,

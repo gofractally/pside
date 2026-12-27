@@ -65,6 +65,8 @@ declare module "*/sdk/device-sync.mjs" {
     error(reason: unknown): void;
   }): {
     online(value: boolean): void;
+    shown(value: boolean): void;
+    backgroundAllowed(value: boolean): void;
     start(): void;
     flush(): void;
     close(): void;

@@ -108,10 +108,14 @@ export function runChain(script, signal, users) {
                 ? background.ready()
                 : intro.ready());
             if (data.device?.background) await background.check(data.device);
+            if (typeof data.device?.shown === "boolean")
+              background?.shown(data.device.as, data.device.shown);
+            if (typeof data.device?.backgroundAllowed === "boolean")
+              background?.backgroundAllowed(data.device.as, data.device.backgroundAllowed);
             if (typeof data.device?.online === "boolean")
               background?.online(data.device.as, data.device.online);
             const status =
-              data.device && !data.device.background
+              lab && data.device && !data.device.background
                 ? await intro.inspect(lab, data.device)
                 : undefined;
             const stats = scenario.frame?.supervisor
@@ -151,6 +155,7 @@ export function runChain(script, signal, users) {
             scenario.frame ? users.src : undefined,
             scenario.frame?.audio?.includes(user),
             live?.port2,
+            users.frameArtifacts,
           ),
         );
         const transfer = [port2, ui.port2];

@@ -13,6 +13,8 @@ import {
   memorySubscribed,
   toHex,
   fromHex,
+  packedPlugin,
+  binaryArguments,
   packBeside,
   unpackBeside,
   failure,
@@ -313,6 +315,7 @@ export async function createLab(
 // One instantiation per page. Interactive preview and multi-user tests use
 // exactly the same broker, carrier, local tables and transaction restrictions.
 export function openPage({
+  transport = "",
   account, user, session, chain, mods, meter = new DataMeter(),
   publishCounts = () => {}, raw, localEvents, commit, block, send, log,
   tables, appKeys, home = false, onPluginLoad = (_name) => {}, onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
@@ -438,7 +441,21 @@ export function openPage({
     // This is Home's real carrier. It creates the page's own channel,
     // filters byte payloads, routes approvals and keeps live items ordered.
     let key;
+    const typed = transport === "pssz";
+    const schemaId = Number.MAX_SAFE_INTEGER;
+    const pendingCalls = new Map();
+    let schema;
+    function getSchema() {
+      if (!schema) {
+        let resolve, reject;
+        const ready = new Promise((yes, no) => { resolve = yes; reject = no; });
+        schema = {ready, resolve, reject};
+        route("schema", {id: schemaId});
+      }
+      return schema.ready;
+    }
     const page = {
+      packed: typed,
       app: account,
       shell: "home",
       page: true,
@@ -463,8 +480,31 @@ export function openPage({
       tell(_page, { payload: p }) {
         if (p.kind === "state") send({ type: "state", state: p.state });
         else if (p.kind === "event") {
-          onEvent?.(p.name, JSON.parse(p.json), p.block);
+          if (typed) {
+            getSchema().then(codec => {
+              if (!ended) onEvent(p.name, codec.event(p.name, p.packed), p.block);
+            }).catch(e => log("Packed event failed · " + human(e)));
+          } else onEvent?.(p.name, JSON.parse(p.json), p.block);
         } else if (p.kind === "reply") {
+          if (typed) {
+            if (p.id === schemaId) {
+              if (!p.ok) schema.reject(Error(p.message));
+              else {
+                try { schema.resolve(packedPlugin(p.packed)); }
+                catch (e) { schema.reject(e); }
+              }
+              return;
+            }
+            const call = pendingCalls.get(p.id);
+            if (!call) return;
+            pendingCalls.delete(p.id);
+            try {
+              if (!p.ok) throw Error(p.message);
+              const value = call.codec.decode(call.method, p.packed, call.binary);
+              send({type: "reply", id: p.id, value});
+            } catch (e) { send({type: "reply", id: p.id, error: human(e)}); }
+            return;
+          }
           if (p.ok)
             send({
               type: "reply",
@@ -489,6 +529,7 @@ export function openPage({
           return;
         }
         if (m.channel !== key) return;
+        if (m.action === "schema") host.schema(page, m.id);
         if (m.action === "call")
           host.call(page, m.id, m.method, m.args, m.beside);
         if (m.action === "live") host.live(page, m.id, m.query);
@@ -506,7 +547,8 @@ export function openPage({
       });
     // With just Home open, no plugin is attached until the first explicit
     // probe. A sibling can deliver rows before the app has ever run here.
-    if (!home) route("open");
+    const open = () => route("open", typed ? {packed: true} : {});
+    if (!home) open();
     const active = {
       peerCall(method, body) {
         if (!home || ended) throw Error("Inactive test Home");
@@ -521,6 +563,8 @@ export function openPage({
         onClose();
         meter.forgetAnswers();
         pending = null;
+        schema?.reject(Error("Session ended"));
+        pendingCalls.clear();
         if (key !== undefined) route("close");
         host.end();
         for (const r of requests.values()) r.reject(Error("Session ended"));
@@ -566,7 +610,16 @@ export function openPage({
         else if (m.type === "stop") route("live-stop", { id: m.id });
         else if (m.type === "call" && typeof m.method === "string") {
           try {
-            if (home && key === undefined) route("open");
+            if (home && key === undefined) open();
+            if (typed) {
+              if (m.id === schemaId || pendingCalls.has(m.id)) throw Error("Invalid packed call id");
+              const codec = await getSchema();
+              if (ended) return;
+              const args = codec.encode(m.method, m.args ?? {});
+              pendingCalls.set(m.id, {method: m.method, binary: binaryArguments(m.args), codec});
+              route("call", {id: m.id, method: m.method, args});
+              return;
+            }
             const packed = packBeside(m.args ?? {});
             route("call", {
               id: m.id,

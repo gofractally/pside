@@ -11,6 +11,7 @@ import { actorAccount, fixtureDoor, readScenario, required, visibleTo } from "./
 import type { DeviceStatus, Fixture, Step, WireEvent } from "./user-scenario.mjs";
 
 type Start = {
+  transport?: "pssz";
   account: string;
   actor: string;
   user: string;
@@ -343,6 +344,7 @@ export function serveUser(
 }
 
 function stepLabel(step: Step) {
+  if (step.advanceSeconds !== undefined) return "Advance chain clock by " + step.advanceSeconds + "s";
   if (step.reset) return "Clear observations";
   if (step.presented) return "Authenticated dock.peer presence";
   const actor = step.as + " · ";
@@ -350,6 +352,8 @@ function stepLabel(step: Step) {
   if (step.closeApp) return actor + "Close app, keep Home open";
   if (step.status) return actor + "Home sync";
   if (step.background) return actor + "Home WebRTC";
+  if (step.shown !== undefined) return actor + (step.shown ? "Show app" : "Hide app");
+  if (step.backgroundAllowed !== undefined) return actor + (step.backgroundAllowed ? "Allow background access" : "Revoke background access");
   if (step.online !== undefined) return actor + (step.online ? "Reconnect" : "Disconnect");
   if (step.introductions !== undefined) return actor + "inbound introductions";
   return actor + (step.frame ?? step.call ?? step.event ?? step.deliveries + " deliveries");
@@ -393,10 +397,15 @@ export async function runUsers(
   required(ports.length === s.users.length, "One worker required per user");
   const plugin = s.plugin ? artifact(files, s.plugin) : undefined;
   const run = await createRuntime();
+  // Opt-in virtual chain time affects only this scenario’s ledger. Timers
+  // in browser frames, WebRTC and test deadlines keep using real time.
+  let clock = s.steps.some((step) => step.advanceSeconds !== undefined)
+    ? Math.floor(Date.now() / 1000)
+    : undefined;
   const rpc = (request: object) => {
     const response = run(
       "chain_live",
-      JSON.stringify({ ...request, now: Math.floor(Date.now() / 1000) }),
+      JSON.stringify({ ...request, now: clock ?? Math.floor(Date.now() / 1000) }),
     );
     if (!response.ok) throw Error(response.error || "Chain request failed");
     return response;
@@ -580,6 +589,7 @@ export async function runUsers(
         op: "init",
         config: {
           account: s.app,
+          transport: s.transport,
           actor: c.actor,
           fixture: s.fixtures && own(s.fixtures, c.actor) ? s.fixtures[c.actor] : undefined,
           user,
@@ -613,14 +623,16 @@ export async function runUsers(
       const label = stepLabel(step);
       let name = label;
       try {
-        if (step.background) {
+        if (step.advanceSeconds !== undefined) {
+          clock = clock! + step.advanceSeconds;
+        } else if (step.background) {
           await observePeers(label, false, step);
           name +=
             " · " +
             Object.entries(step.background)
               .map(([k, v]) => k + " = " + v)
               .join(", ");
-        } else if (step.status || step.online !== undefined) {
+        } else if (step.status || step.online !== undefined || step.shown !== undefined || step.backgroundAllowed !== undefined) {
           const stats = await observePeers(label, false, step);
           if (step.status) {
             const client = clients.find((client) => client.actor === step.as)!;

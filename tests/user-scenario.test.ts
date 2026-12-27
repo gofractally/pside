@@ -393,6 +393,8 @@ test("isolated foreground sessions can use Supervisor with explicit per-device p
   const steps = [
     { as: "bob", background: { rings: 1, invites: 0, pageOpen: false } },
     { as: "bob", frame: "open" },
+    { as: "bob", online: false },
+    { as: "bob", online: true },
   ];
   assert.deepEqual(run({ frame, background, steps }).steps, steps);
   assert.throws(() => run({ frame, steps }));
@@ -401,4 +403,38 @@ test("isolated foreground sessions can use Supervisor with explicit per-device p
   assert.throws(() =>
     run({ frame, background, steps: [{ as: "bob", background: { rings: -1 } }] }),
   );
+});
+
+test("frames request distinct built site Wasm by name", () => {
+  const validate = (artifacts: string[]) => run({ frame: { ...frame, artifacts } });
+  const paths = ["site/worker.wasm"];
+  assert.deepEqual(validate(paths).frame?.artifacts, paths);
+  for (const invalid of [[], [...paths, ...paths], ["client/client-plugin.wasm"], ["site/../bad.wasm"], ["site/code.js"]])
+    assert.throws(() => validate(invalid), /site Wasm/);
+});
+
+test("chain time advances explicitly and stays independent of client commands", () => {
+  const steps = [{ advanceSeconds: 0 }, { advanceSeconds: 599 }, { advanceSeconds: 1 }];
+  assert.deepEqual(run({ steps }).steps, steps);
+  for (const advanceSeconds of [-1, 0.5, 86401, "30"])
+    assert.throws(() => run({ steps: [{ advanceSeconds }] }));
+  assert.throws(() => run({ steps: [{ advanceSeconds: 86400 }, ...steps] }));
+  assert.throws(() => run({ steps: [{ as: "alice", advanceSeconds: 30 }] }));
+});
+
+test("packed clients and Home-only permissions are explicit fixture choices", () => {
+  const supervisor = { ...frame, supervisor: true };
+  const background = { enabled: ["bob"], contacts: frame.contacts };
+  const steps = [
+    {as:"bob", shown:false},
+    {as:"bob", background:{retained:1, mentions:1}},
+    {as:"bob", backgroundAllowed:false},
+    {as:"bob", background:{retained:0}},
+  ];
+  const setup = { transport:"pssz", frame:supervisor, background, steps };
+  assert.equal(run(setup).transport,"pssz");
+  assert.throws(() => run({...setup,transport:"auto"}),/transport/);
+  assert.throws(() => run({steps}),/Supervisor/);
+  assert.throws(() => run({...setup,steps:[{as:"bob", shown:false,backgroundAllowed:true}]}),/Unknown field/);
+  assert.throws(() => run({...setup,steps:[{as:"bob", background:{mentions:-1}}]}),/background/);
 });

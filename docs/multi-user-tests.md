@@ -144,6 +144,14 @@ The runner bundles the frame entry and its imports separately from your unit tes
 * `{"as":"carol","introductions":0}` checks deliveries at the Home-to-page boundary since the last `reset`. It includes call replies and excludes presence probes. The count comes from the router before plugin filtering. Check this **after** the intended recipients have acknowledged their messages. Test the application’s data-channel events and stored conversations separately. To catch a disconnected bystander, switch conversation partners and prove that the bystander can send and receive.
 * The export includes per-user introduction counts for the entire run. `wireBytesIn` and `wireBytesOut` measure the packed provider records. They exclude login, socket overhead and the data channel. Keep private data out of assertions and error messages. The scenario deadline is 90 seconds after compilation. A frame operation can wait up to 30 seconds.
 
+### Chain time, browser Wasm and interruptions
+
+* A scenario with an `advanceSeconds` step pins the ledger clock at boot. Each `{"advanceSeconds":30}` advances the time seen by the next chain query or transaction. Integers from zero through 86,400 are accepted, with one day allowed in total. Client clocks, deadlines, WebRTC and browser timers continue normally. No transaction is manufactured. Use zero to hold time still for an entire scenario.
+* A Supervisor frame can use `{"as":"bob","online":false}` and then `{"as":"bob","online":true}`. This interrupts Bob's Supervisor transport while his client state and the test ledger stay available. Assert disconnection before sending divergent messages and check the resulting state after reconnection.
+* For an application worker, add `"artifacts":["site/worker.wasm"]` to the frame. The frame initializer receives a private copy in `artifacts.get("site/worker.wasm")`. The test runner reuses matching build outputs or compiles the requested worker from project source. Only distinct top-level site Wasm names are allowed, up to four files and 8 MiB per client. Services and client plugins stay in their own workers. Project frames cannot fetch external modules.
+
+See Chat's `tests/tangle.users.json` and `tests/room-rate.users.json` for examples.
+
 ### Synthetic call audio
 
 For tests that need a live audio clock, set `"audio": ["alice", "bob"]` inside `frame`. List each participating actor once. Leave observers out. The frame gets a browser gesture so that Web Audio can start in WebKit and Chromium. This grants no microphone, camera or screen capture permission. The editor asks for a click per audio participant. The CLI clicks the trusted bootstrap control in its disposable test context before the frame imports project code. This automation is disabled for project previews.
@@ -276,3 +284,22 @@ The test host supplies disposable authenticated introductions and permission
 decisions. The applications use real browser WebRTC. Synthetic tracks test
 remote audio decoding without requesting a physical microphone. Test the
 Home banner, user decisions and physical device permissions separately.
+
+### Testing a retained page and packed client-plugin calls
+
+Set top-level `"transport": "pssz"` in a scenario to run page calls against the plugin's own exported schema. The trusted driver obtains the authenticated schema through Home and Supervisor. Each client has a private codec, outstanding calls and event stream. A missing schema or invalid packed result fails that call. An app using the standard page client selects the same path with `clientPlugin<Methods, Events>({transport: "pssz"})`. The scenario file itself is test configuration.
+
+For a frame using Supervisor, specify `frame.supervisor` and an explicit `background.enabled` list. These are **fixture** grants for that disposable session. The app still must request retention from the front. The runner can hide the frame, verify Home's counters and change a grant without entrusting those controls to app code.
+
+```json
+[
+  {"as":"bob","frame":"follow"},
+  {"as":"bob","shown":false},
+  {"as":"alice","frame":"mention"},
+  {"as":"bob","background":{"retained":1,"mentions":1}},
+  {"as":"bob","backgroundAllowed":false},
+  {"as":"bob","background":{"retained":0}}
+]
+```
+
+The frame receives `dock.visible()` and `dock.onVisibility(callback)`. The app supplies the named frame actions. Use an acknowledged delivery before a negative counter assertion. Hidden frames stay alive in the test for observation. The counters use the device's contact, mute and block settings. Home's separate browser tests cover the real prompt, durable grants, frame creation, teardown and revocation. Neither test requires OS notification permissions or injects account keys into another actor's page.

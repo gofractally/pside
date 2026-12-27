@@ -2,10 +2,13 @@
 // again at the ledger boundary. Every step is data, never a script or method
 // on the test driver.
 export type Step = {
+  advanceSeconds?: number;
   as?: string;
   call?: string;
   wait?: boolean;
   online?: boolean;
+  shown?: boolean;
+  backgroundAllowed?: boolean;
   closeApp?: true;
   seed?: true;
   status?: Partial<DeviceStatus>;
@@ -19,6 +22,8 @@ export type Step = {
       | "requests"
       | "bytes"
       | "events"
+      | "mentions"
+      | "retained"
       | "rings"
       | "invites"
       | "receipts"
@@ -62,6 +67,7 @@ export type Fixture = {
 export type Scenario = {
   fixtures?: Record<string, Fixture>;
   app: string;
+  transport?: "pssz";
   users: string[];
   devices?: Record<string, string>;
   home?: boolean;
@@ -78,6 +84,7 @@ export type Scenario = {
     entry: string;
     schema: string;
     contacts: Record<string, string[]>;
+    artifacts?: string[];
     audio?: string[];
     supervisor?: true;
   };
@@ -192,6 +199,7 @@ export function readScenario(script: string): Scenario {
     s,
     [
       "app",
+      "transport",
       "users",
       "steps",
       "plugin",
@@ -205,6 +213,7 @@ export function readScenario(script: string): Scenario {
     ],
     "scenario",
   );
+  required(s.transport === undefined || s.transport === "pssz", "Invalid page transport");
   required(
     text(s.app) && /^[a-z]/.test(s.app) && !["supervisor", "home", "cli"].includes(s.app),
     "Invalid test app",
@@ -278,11 +287,20 @@ export function readScenario(script: string): Scenario {
   }
   if (s.frame !== undefined) {
     const f = s.frame;
-    fields(f, ["entry", "schema", "contacts", "audio", "supervisor"], "frame");
+    fields(f, ["entry", "schema", "contacts", "audio", "supervisor", "artifacts"], "frame");
     required(
       f.supervisor === undefined || (f.supervisor === true && !!s.background),
       "Supervisor peers require explicit background permissions",
     );
+    if (f.artifacts !== undefined)
+      required(
+        Array.isArray(f.artifacts) &&
+          f.artifacts.length > 0 &&
+          f.artifacts.length <= 4 &&
+          f.artifacts.every((path) => text(path) && /^site\/[\w-]{1,80}\.wasm$/.test(path)) &&
+          new Set(f.artifacts).size === f.artifacts.length,
+        "Expected distinct site Wasm artifacts",
+      );
     if (f.audio !== undefined)
       required(
         Array.isArray(f.audio) &&
@@ -337,9 +355,20 @@ export function readScenario(script: string): Scenario {
     Array.isArray(s.steps) && s.steps.length > 0 && s.steps.length <= 1000,
     "Expected 1 to 1,000 steps",
   );
+  let advanced = 0;
   for (const [i, step] of s.steps.entries()) {
     const where = "step " + (i + 1);
     required(record(step), "Invalid " + where);
+    if (step.advanceSeconds !== undefined) {
+      fields(step, ["advanceSeconds"], where);
+      required(
+        Number.isSafeInteger(step.advanceSeconds) && step.advanceSeconds >= 0,
+        "Expected whole nonnegative chain seconds",
+      );
+      advanced += step.advanceSeconds;
+      required(advanced <= 86400, "Test clock may advance at most one day");
+      continue;
+    }
     if (step.reset === true) {
       fields(step, ["reset"], where);
       continue;
@@ -362,9 +391,15 @@ export function readScenario(script: string): Scenario {
       );
       continue;
     }
+    if (step.shown !== undefined || step.backgroundAllowed !== undefined) {
+      const key = step.shown !== undefined ? "shown" : "backgroundAllowed";
+      fields(step, ["as", key], where);
+      required(!!s.frame?.supervisor && typeof step[key] === "boolean", "Invalid Supervisor control in " + where);
+      continue;
+    }
     if (step.online !== undefined) {
       fields(step, ["as", "online"], where);
-      required(!!s.home && typeof step.online === "boolean", "Invalid Home connection in " + where);
+      required((!!s.home || !!s.frame?.supervisor) && typeof step.online === "boolean", "Invalid Home connection in " + where);
       continue;
     }
     if (step.background !== undefined) {
@@ -381,6 +416,8 @@ export function readScenario(script: string): Scenario {
           "requests",
           "bytes",
           "events",
+          "mentions",
+          "retained",
           "rings",
           "invites",
           "receipts",

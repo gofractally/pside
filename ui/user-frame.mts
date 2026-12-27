@@ -49,12 +49,27 @@ function bootstrap(dockFor?: typeof createPeerDock) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     };
+    const visibility = new Set<(shown: boolean) => void>();
+    let shown = true;
+    live?.addEventListener("message", ({data}) => {
+      if (data?.dock !== 1 || data.type !== "visibility" || typeof data.visible !== "boolean") return;
+      shown = data.visible;
+      for (const listener of visibility) listener(shown);
+    });
+    const display = {
+      visible: () => shown,
+      onVisibility(listener: (visible: boolean) => void) {
+        visibility.add(listener);
+        return () => { visibility.delete(listener); };
+      },
+    };
     type Actions = Record<string, (args: object) => unknown>;
     type Start = (client: {
       user: string;
       plugin: typeof plugin;
+      artifacts: ReadonlyMap<string, Uint8Array>;
       onEvent: typeof onEvent;
-      dock: { peer: ReturnType<typeof createPeerDock>; live?: MessagePort };
+      dock: { peer: ReturnType<typeof createPeerDock>; live?: MessagePort } & typeof display;
     }) => Actions | Promise<Actions>;
     let actions: Actions = {};
     ui.onmessage = async ({ data: m }) => {
@@ -65,11 +80,11 @@ function bootstrap(dockFor?: typeof createPeerDock) {
             if (!dockFor || !routes || typeof RTCPeerConnection === "undefined")
               throw Error("This test requires WebRTC in a sandboxed browser frame");
             if (activated) await activated;
-            const dock = { peer: dockFor(routes), live };
+            const dock = { peer: dockFor(routes), live, ...display };
             await import(src);
             const init = (globalThis as typeof globalThis & { __psideFrame?: Start }).__psideFrame;
             if (typeof init !== "function") throw Error("Expected a default frame function");
-            actions = await init({ user: m.user, plugin, onEvent, dock });
+            actions = await init({ user: m.user, plugin, onEvent, dock, artifacts: event.data.artifacts ?? new Map() });
           }
           send({ op: "ready" });
         } else if (m.op === "step") {
@@ -116,6 +131,7 @@ export function mountUser(
   src?: string,
   audio = false,
   live?: MessagePort,
+  artifacts?: ReadonlyMap<string, Uint8Array>,
 ) {
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
@@ -175,7 +191,7 @@ export function mountUser(
   frame.onload = () => {
     frame.onload = null;
     frame.contentWindow?.postMessage(
-      { type: "test-page", actor: user, src, audio, live: !!live },
+      { type: "test-page", actor: user, src, audio, artifacts, live: !!live },
       "*",
       ports,
     );
