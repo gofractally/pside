@@ -1,0 +1,8 @@
+{
+  "total": 6074482,
+  "artifacts": {
+    "cli/cli.wasm": 328454,
+    "client/client-plugin.wasm": 5744888,
+    "site/sdk/cargo/polyfill.wasm": 1141
+  }
+}
