@@ -8,23 +8,27 @@ function bootstrap(dockFor?: typeof createPeerDock) {
   function connect(event: MessageEvent) {
     if (event.source !== parent || event.data?.type !== "test-page" || !event.ports[0]) return;
     removeEventListener("message", connect);
-    const [ui, routes, audio] = event.ports;
+    const [ui, routes] = event.ports;
+    const audio = event.data.audio ? event.ports[2] : undefined;
+    const live = event.data.live ? event.ports[event.ports.length - 1] : undefined;
     // WebKit needs a gesture inside this opaque document. Only the trusted
     // bootstrap is present until that gesture. No microphone is requested.
-    const activated = !audio ? undefined : new Promise<void>((resolve) => {
-      const button = document.createElement("button");
-      button.id = "pside-start-test-audio";
-      button.textContent = "Start test audio for " + event.data.actor;
-      button.style.cssText = "width:100%;height:44px;font:600 15px system-ui;cursor:pointer";
-      button.onclick = (e) => {
-        if (!e.isTrusted) return;
-        button.remove();
-        audio.postMessage("started");
-        audio.close();
-        resolve();
-      };
-      document.body.append(button);
-    });
+    const activated = !audio
+      ? undefined
+      : new Promise<void>((resolve) => {
+          const button = document.createElement("button");
+          button.id = "pside-start-test-audio";
+          button.textContent = "Start test audio for " + event.data.actor;
+          button.style.cssText = "width:100%;height:44px;font:600 15px system-ui;cursor:pointer";
+          button.onclick = (e) => {
+            if (!e.isTrusted) return;
+            button.remove();
+            audio.postMessage("started");
+            audio.close();
+            resolve();
+          };
+          document.body.append(button);
+        });
     const send = ui.postMessage.bind(ui);
     const describe = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 600);
     const fail = (e: unknown) => send({ op: "error", error: describe(e) });
@@ -50,7 +54,7 @@ function bootstrap(dockFor?: typeof createPeerDock) {
       user: string;
       plugin: typeof plugin;
       onEvent: typeof onEvent;
-      dock: { peer: ReturnType<typeof createPeerDock> };
+      dock: { peer: ReturnType<typeof createPeerDock>; live?: MessagePort };
     }) => Actions | Promise<Actions>;
     let actions: Actions = {};
     ui.onmessage = async ({ data: m }) => {
@@ -61,7 +65,7 @@ function bootstrap(dockFor?: typeof createPeerDock) {
             if (!dockFor || !routes || typeof RTCPeerConnection === "undefined")
               throw Error("This test requires WebRTC in a sandboxed browser frame");
             if (activated) await activated;
-            const dock = { peer: dockFor(routes) };
+            const dock = { peer: dockFor(routes), live };
             await import(src);
             const init = (globalThis as typeof globalThis & { __psideFrame?: Start }).__psideFrame;
             if (typeof init !== "function") throw Error("Expected a default frame function");
@@ -105,7 +109,14 @@ function source(code: string) {
   return "data:text/javascript;base64," + btoa(value);
 }
 
-export function mountUser(user: string, ui: MessagePort, intro?: Intro, src?: string, audio = false) {
+export function mountUser(
+  user: string,
+  ui: MessagePort,
+  intro?: Intro,
+  src?: string,
+  audio = false,
+  live?: MessagePort,
+) {
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("allow", "microphone 'none'; camera 'none'; display-capture 'none'");
@@ -160,9 +171,14 @@ export function mountUser(user: string, ui: MessagePort, intro?: Intro, src?: st
   }
   // An opaque srcdoc requires '*'. The transfer targets this WindowProxy
   // exactly once, before any project code is present. No global replies.
+  if (live) ports.push(live);
   frame.onload = () => {
     frame.onload = null;
-    frame.contentWindow?.postMessage({ type: "test-page", actor: user, src }, "*", ports);
+    frame.contentWindow?.postMessage(
+      { type: "test-page", actor: user, src, audio, live: !!live },
+      "*",
+      ports,
+    );
   };
   // Keep gesture controls out of the inert background of the Tests dialog.
   const host = audio && document.querySelector("dialog:modal");

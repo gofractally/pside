@@ -49,13 +49,18 @@ declare module "*/sdk/device-sync.mjs" {
       absent(): void;
       instance(): Promise<string>;
       send(account: string, bytes: Uint8Array, instance?: string): Promise<void>;
-      onMessage(f: (data: { from: string; instance: string; data: Uint8Array }) => void): () => void;
+      onMessage(
+        f: (data: { from: string; instance: string; data: Uint8Array }) => void,
+      ): () => void;
     };
     enabled: boolean;
     contacts: readonly string[];
     blocked: readonly string[];
     receipts: boolean;
     muted: boolean;
+    live?: MessagePort;
+    away?: boolean;
+    hidden?: boolean;
     invoke(app: string, method: string, payload: Uint8Array): Promise<Uint8Array>;
     error(reason: unknown): void;
   }): {
@@ -63,6 +68,7 @@ declare module "*/sdk/device-sync.mjs" {
     start(): void;
     flush(): void;
     close(): void;
+    readonly attached: boolean;
     readonly stats: Readonly<Record<string, number>>;
   };
 }

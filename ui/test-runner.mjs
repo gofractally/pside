@@ -297,7 +297,11 @@ export function testSession() {
         const scenario = multi ? readScenario(script) : undefined;
         const actors = scenario?.users;
         const devices = scenario?.devices;
-        const metadata = devices ? { devices, home: !!scenario.home } : {};
+        const metadata = {
+          ...(devices ? { devices, home: !!scenario.home } : {}),
+          ...(scenario?.frame ? { peerTest: true } : {}),
+          ...(scenario?.background ? { supervisor: true } : {}),
+        };
         log((multi ? "Multi-user · " : "Local chain · ") + path);
         if (discover) {
           result.suites.push({
@@ -305,7 +309,6 @@ export function testSession() {
             chain: true,
             actors,
             ...metadata,
-            ...(scenario?.frame ? { peerTest: true } : {}),
             checks: [{ name: "Run complete scenario", state: "ready" }],
           });
           continue;

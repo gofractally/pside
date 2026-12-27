@@ -261,7 +261,10 @@ test("only distinct bounded shared keys can be seeded, with no grants or write o
   ])
     assert.throws(() => withFixture({ rows: [{ ...row, ...patch }] }));
   assert.throws(() => withFixture({ rows: [] }));
-  assert.throws(() => withFixture({ rows: [row, { ...row, key: "0a", value: "01" }] }), /Duplicate/);
+  assert.throws(
+    () => withFixture({ rows: [row, { ...row, key: "0a", value: "01" }] }),
+    /Duplicate/,
+  );
   assert.throws(() => withFixture({ rows: Array(257).fill(row) }), /count/);
 });
 
@@ -362,11 +365,40 @@ test("Home background permissions belong to actors and audiences name known acco
     { pageOpen: 1 },
     { received: -1 },
     { received: 1.2 },
-    { receipts: 0 },
+    { strangers: 0 },
     { read: true },
   ]) {
     assert.throws(() =>
       run({ ...deviceTest, background: permissions, steps: [{ as: "mac", background: check }] }),
     );
   }
+});
+
+test("isolated foreground sessions can use Supervisor with explicit per-device privacy", () => {
+  const contacts = { alice: ["bob"], bob: ["alice"], carol: [] };
+  const frame = {
+    entry: "tests/run.ts",
+    schema: "site/message-schema",
+    contacts,
+    supervisor: true,
+  };
+  const background = {
+    enabled: ["bob"],
+    contacts,
+    away: ["alice"],
+    hidden: ["bob"],
+    receipts: ["alice"],
+    blocked: { bob: ["carol"] },
+  };
+  const steps = [
+    { as: "bob", background: { rings: 1, invites: 0, pageOpen: false } },
+    { as: "bob", frame: "open" },
+  ];
+  assert.deepEqual(run({ frame, background, steps }).steps, steps);
+  assert.throws(() => run({ frame, steps }));
+  assert.throws(() => run({ frame: { ...frame, supervisor: false }, background, steps }));
+  assert.throws(() => run({ frame, background: { ...background, away: ["dan"] }, steps }));
+  assert.throws(() =>
+    run({ frame, background, steps: [{ as: "bob", background: { rings: -1 } }] }),
+  );
 });

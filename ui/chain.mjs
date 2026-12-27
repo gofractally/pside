@@ -103,7 +103,10 @@ export function runChain(script, signal, users) {
         dispose.push(() => port1.close());
         port1.onmessage = async ({ data }) => {
           try {
-            if (data.ready) await intro.ready();
+            if (data.ready)
+              await (scenario.frame?.supervisor
+                ? background.ready()
+                : intro.ready());
             if (data.device?.background) await background.check(data.device);
             if (typeof data.device?.online === "boolean")
               background?.online(data.device.as, data.device.online);
@@ -111,9 +114,14 @@ export function runChain(script, signal, users) {
               data.device && !data.device.background
                 ? await intro.inspect(lab, data.device)
                 : undefined;
-            const stats = intro.stats();
-            if (background)
+            const stats = scenario.frame?.supervisor
+              ? background.report()
+              : intro.stats();
+            if (background && !scenario.frame?.supervisor)
               for (const [actor, n] of Object.entries(background.inbound()))
+                stats.inbound[actor] = (stats.inbound[actor] ?? 0) + n;
+            if (scenario.frame?.supervisor)
+              for (const [actor, n] of Object.entries(intro.stats().inbound))
                 stats.inbound[actor] = (stats.inbound[actor] ?? 0) + n;
             port1.postMessage({ stats: { ...stats, status } });
           } catch (error) {
@@ -129,6 +137,10 @@ export function runChain(script, signal, users) {
         client.onmessage = worker.onmessage;
         const { port1, port2 } = new MessageChannel();
         const ui = new MessageChannel();
+        const live = scenario.frame?.supervisor
+          ? new MessageChannel()
+          : undefined;
+        if (live) background.bind(user, live.port1);
         // A Home-only test never loads a project's page or exposes its
         // device-sync port to the view. Only the trusted worker has it.
         dispose.push(
@@ -138,6 +150,7 @@ export function runChain(script, signal, users) {
             scenario.frame ? intro : undefined,
             scenario.frame ? users.src : undefined,
             scenario.frame?.audio?.includes(user),
+            live?.port2,
           ),
         );
         const transfer = [port2, ui.port2];
@@ -148,10 +161,15 @@ export function runChain(script, signal, users) {
           userDevice = sync.port2;
           transfer.push(userDevice);
         }
-        const userBackground = background?.bind(user);
+        const userBackground = live ? undefined : background?.bind(user);
         if (userBackground) transfer.push(userBackground);
         client.postMessage(
-          { userClient: port2, userFrame: ui.port2, userDevice, userBackground },
+          {
+            userClient: port2,
+            userFrame: ui.port2,
+            userDevice,
+            userBackground,
+          },
           transfer,
         );
         return port1;

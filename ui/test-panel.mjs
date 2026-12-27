@@ -212,9 +212,11 @@ export function attachTests({
           run({ filter: pairs(s, matches) });
         });
         play.setAttribute("aria-label", "Run suite " + s.name);
+        const transport = s.home ? "Home sync" : s.supervisor ? "Supervisor WebRTC" :
+          s.peerTest || s.peer ? "dock.peer" : "";
         const label = el(
           "span",
-          s.actors ? s.name + (s.home ? " · Home sync" : s.peerTest ? " · dock.peer" : "") + " · " +
+          s.actors ? s.name + (transport ? " · " + transport : "") + " · " +
             s.actors.map(actor => s.devices ? actor + " (@" + s.devices[actor] + ")" : actor).join(" / ") :
             s.chain ? s.name + " · Bundled service Wasm" : s.name,
           "tc-suite",
@@ -229,7 +231,7 @@ export function attachTests({
         if (s.peer) {
           const p = s.peer;
           block.append(el("p",
-            (s.home ? "Home sync · " : "dock.peer · ") + p.authenticated + " authenticated · " +
+            transport + " · " + p.authenticated + " authenticated · " +
             p.delivered + " introductions delivered · " + p.rejected + " refused",
             "tc-peer",
           ));

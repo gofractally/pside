@@ -11,7 +11,19 @@ export type Step = {
   status?: Partial<DeviceStatus>;
   background?: Partial<
     Record<
-      "received" | "notified" | "delivered" | "reads" | "offers" | "requests" | "bytes",
+      | "received"
+      | "notified"
+      | "delivered"
+      | "reads"
+      | "offers"
+      | "requests"
+      | "bytes"
+      | "events"
+      | "rings"
+      | "invites"
+      | "receipts"
+      | "messages"
+      | "signals",
       number
     > & { pageOpen: boolean }
   >;
@@ -58,6 +70,8 @@ export type Scenario = {
     enabled: string[];
     receipts?: string[];
     muted?: string[];
+    away?: string[];
+    hidden?: string[];
     blocked?: Record<string, string[]>;
   };
   frame?: {
@@ -65,6 +79,7 @@ export type Scenario = {
     schema: string;
     contacts: Record<string, string[]>;
     audio?: string[];
+    supervisor?: true;
   };
   sync?: string;
   plugin?: string;
@@ -224,9 +239,16 @@ export function readScenario(script: string): Scenario {
   );
   if (s.background !== undefined) {
     const b = s.background;
-    fields(b, ["enabled", "contacts", "receipts", "muted", "blocked"], "background");
-    required(!!s.home, "Background callbacks require Home");
-    for (const names of [b.enabled, b.receipts ?? [], b.muted ?? []])
+    fields(
+      b,
+      ["enabled", "contacts", "receipts", "muted", "blocked", "away", "hidden"],
+      "background",
+    );
+    required(
+      !!s.home || s.frame?.supervisor === true,
+      "Background callbacks require Home or a Supervisor frame",
+    );
+    for (const names of [b.enabled, b.receipts ?? [], b.muted ?? [], b.away ?? [], b.hidden ?? []])
       required(
         Array.isArray(names) &&
           new Set(names).size === names.length &&
@@ -239,7 +261,7 @@ export function readScenario(script: string): Scenario {
         required(
           Array.isArray(names) &&
             new Set(names).size === names.length &&
-            names.every((n) => Object.values(s.devices!).includes(n)),
+            names.every((n) => (s.devices ? Object.values(s.devices) : s.users).includes(n)),
           "Unknown peer",
         );
       if (map === b.contacts)
@@ -256,10 +278,15 @@ export function readScenario(script: string): Scenario {
   }
   if (s.frame !== undefined) {
     const f = s.frame;
-    fields(f, ["entry", "schema", "contacts", "audio"], "frame");
+    fields(f, ["entry", "schema", "contacts", "audio", "supervisor"], "frame");
+    required(
+      f.supervisor === undefined || (f.supervisor === true && !!s.background),
+      "Supervisor peers require explicit background permissions",
+    );
     if (f.audio !== undefined)
       required(
-        Array.isArray(f.audio) && f.audio.length > 0 &&
+        Array.isArray(f.audio) &&
+          f.audio.length > 0 &&
           f.audio.every((actor) => s.users.includes(actor)) &&
           new Set(f.audio).size === f.audio.length,
         "Audio needs a list of distinct test users",
@@ -344,7 +371,22 @@ export function readScenario(script: string): Scenario {
       fields(step, ["as", "background"], where);
       fields(
         step.background,
-        ["received", "notified", "delivered", "reads", "pageOpen", "offers", "requests", "bytes"],
+        [
+          "received",
+          "notified",
+          "delivered",
+          "reads",
+          "pageOpen",
+          "offers",
+          "requests",
+          "bytes",
+          "events",
+          "rings",
+          "invites",
+          "receipts",
+          "messages",
+          "signals",
+        ],
         where,
       );
       required(

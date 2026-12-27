@@ -224,3 +224,55 @@ Vault, internet route or deployed site. The command runs the same browser test
 engine as the IDE. Use a matching broker, live host and device runtime when rebuilding
 the SDK. The test runtime builder verifies its source files against the platform
 commit unless explicitly run in development mode.
+
+## Test live messages and calls through Supervisor
+
+Set `frame.supervisor` to true in a browser scenario. Use both contact maps.
+The frame map controls test introductions for the app. The background map is
+the contact list for Home's privacy policy. The following fragment gives Bob
+background ringing, away status and permission to send read receipts.
+
+```json
+{
+  "users": ["alice", "bob", "carol"],
+  "frame": {
+    "entry": "tests/peer.ts",
+    "schema": "site/message-schema",
+    "supervisor": true,
+    "audio": ["alice", "bob"],
+    "contacts": {"alice": ["bob"], "bob": ["alice"], "carol": []}
+  },
+  "background": {
+    "enabled": ["bob"],
+    "contacts": {"alice": ["bob"], "bob": ["alice"], "carol": []},
+    "away": ["bob"],
+    "receipts": ["bob"],
+    "blocked": {"bob": ["carol"]}
+  }
+}
+```
+
+The frame calls `supervisorPeer(dock.live)` with its private port. The host
+binds this port to one app, user and device before app code runs. Register
+listeners before `present()`. Use `absent()` to model closing the view. A
+background check of `pageOpen` tracks the app subscription or plugin page.
+The isolated test frame can remain mounted to drive the next action. The
+`rings` count covers invitations held for a detached app. Check `invites` on
+resume, `signals` during negotiation and `receipts` after a real read. Check
+Carol's inbound introductions and `events` after successful delivery to Bob.
+Use `muted` to suppress ringing and `hidden` to withhold presence. These are
+lists of actors like `away`. Avoid using delivery acknowledgements as proof
+that a person has read a message.
+
+Run the repository scenario in **Tests** or use the same browser engine from
+the command line. Replace the project and SDK paths with matching builds.
+
+```sh
+clpsi pside test /path/to/project --sdk /path/to/SDK --browser chromium --suite tests/peer.users.json
+clpsi pside test /path/to/project --sdk /path/to/SDK --browser webkit --suite tests/peer.users.json
+```
+
+The test host supplies disposable authenticated introductions and permission
+decisions. The applications use real browser WebRTC. Synthetic tracks test
+remote audio decoding without requesting a physical microphone. Test the
+Home banner, user decisions and physical device permissions separately.

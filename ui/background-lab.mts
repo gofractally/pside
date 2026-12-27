@@ -22,7 +22,8 @@ export async function createPeerLab(s: Scenario) {
     started = 0,
     lastError = "";
   return {
-    bind(actor: string) {
+    ready: () => intro.ready(),
+    bind(actor: string, live?: MessagePort) {
       const route = new MessageChannel(),
         worker = new MessageChannel(),
         c = worker.port1;
@@ -30,12 +31,15 @@ export async function createPeerLab(s: Scenario) {
       route.port1.onmessage = ({ data }) => router.from(data);
       let seq = 0;
       const busy = new Map<number, (bytes?: Uint8Array, error?: string) => void>();
-      const user = s.devices![actor]!;
+      const user = s.devices?.[actor] ?? actor;
       const session = {
         pageOpen: false,
         service: createBackgroundClient({
           port: createPeerDock(route.port2),
           user,
+          live,
+          away: spec.away?.includes(actor),
+          hidden: spec.hidden?.includes(actor),
           app,
           enabled: spec.enabled.includes(actor),
           contacts: spec.contacts[actor] ?? [],
@@ -43,6 +47,7 @@ export async function createPeerLab(s: Scenario) {
           receipts: !!spec.receipts?.includes(actor),
           muted: !!spec.muted?.includes(actor),
           invoke(target: string, method: string, body: Uint8Array): Promise<Uint8Array> {
+            if (live) return Promise.reject(Error("No Home-only plugin in a foreground scenario"));
             return new Promise((resolve, reject) => {
               if (target !== app || closed || busy.size >= 64)
                 return reject(Error("Invalid peer callback"));
@@ -61,6 +66,10 @@ export async function createPeerLab(s: Scenario) {
         }),
       };
       sessions.set(actor, session);
+      if (live) {
+        started++;
+        session.service.start();
+      }
       c.onmessage = ({ data }) => {
         if (data.start) {
           if (++started === s.users.length) {
@@ -72,6 +81,8 @@ export async function createPeerLab(s: Scenario) {
       };
       dispose.push(() => {
         session.service.close();
+        live?.close();
+        if (live) worker.port2.close();
         router.close();
         for (const fn of busy.values()) fn(undefined, "Test ended");
         c.close();
@@ -87,7 +98,10 @@ export async function createPeerLab(s: Scenario) {
       return {
         ...intro.stats(),
         actors: Object.fromEntries(
-          Array.from(sessions, ([id, s]) => [id, { ...s.service.stats, pageOpen: s.pageOpen }]),
+          Array.from(sessions, ([id, s]) => [
+            id,
+            { ...s.service.stats, pageOpen: s.pageOpen || s.service.attached },
+          ]),
         ),
       };
     },
@@ -98,7 +112,7 @@ export async function createPeerLab(s: Scenario) {
       for (;;) {
         const actual: Record<string, unknown> = {
           ...actor.service.stats,
-          pageOpen: actor.pageOpen,
+          pageOpen: actor.pageOpen || actor.service.attached,
         };
         if (
           started === s.users.length &&
