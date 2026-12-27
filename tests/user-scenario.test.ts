@@ -1,5 +1,5 @@
 import { assert, suite } from "./spec.mjs";
-import { actorAccount, readScenario, visibleTo } from "../ui/user-scenario.mts";
+import { actorAccount, fixtureDoor, readScenario, visibleTo } from "../ui/user-scenario.mts";
 import type { WireEvent } from "../ui/user-scenario.mts";
 const test = suite("Multi-user tests");
 const event: WireEvent = { kind: 0, service: "demo", bytes: "01", readers: ["alice", "bob"] };
@@ -181,5 +181,156 @@ test("device aliases also work in ordinary peer scenarios with account contacts"
   for (const contact of ["mac", "phone", "carol"])
     assert.throws(() =>
       run({ ...options, frame: { ...f, contacts: { ...f.contacts, carol: [contact] } } }),
+    );
+});
+
+const row = { table: "shared/v1/Envelope", key: "0A", value: "AABB" };
+const pub = { label: "enc", value: "02" + "AB".repeat(32) };
+const key = { kind: "plain" as const, label: pub.label };
+const first = { kind: "first-contact" as const };
+const box = { eph: "03" + "CD".repeat(32), context: "DEAD" };
+const item = { eph: box.eph.toLowerCase(), context: box.context.toLowerCase() };
+const opening = { ...box, key, secret: "EF".repeat(32) };
+const fixtures = {
+  mac: { rows: [row], pub: [pub], decap: [opening] },
+  phone: { decap: [{ ...opening, key: first, secret: "99".repeat(32) }] },
+};
+
+test("Home can seed one closed app and close another without sharing actor fixtures", () => {
+  const steps = [
+    { as: "phone", online: false },
+    { as: "mac", seed: true },
+    { as: "mac", status: { pluginLoaded: false } },
+    { as: "phone", online: true },
+    { as: "phone", status: { synced: true, pluginLoaded: false } },
+    { as: "phone", call: "list" },
+    { as: "phone", closeApp: true },
+    { as: "phone", status: { online: true, pluginLoaded: false } },
+    { as: "carol", introductions: 0 },
+  ];
+  const s = run({ ...deviceTest, fixtures, steps });
+  assert.deepEqual(s.steps, steps);
+  assert.deepEqual(s.fixtures, fixtures);
+  assert.equal(s.fixtures?.phone.rows, undefined);
+  assert.equal(s.fixtures?.carol, undefined);
+});
+
+test("seed and closeApp are separate Home controls bound to the selected actor", () => {
+  const as = "mac";
+  assert.throws(() => run({ fixtures }), /Home/);
+  assert.throws(() => run({ steps: [{ as: "bob", closeApp: true }] }), /Home/);
+  assert.throws(() => run({ ...deviceTest, fixtures: { alice: fixtures.mac } }), /Unknown field/);
+  assert.throws(() => run({ ...deviceTest, steps: [{ as, seed: true }] }), /Home/);
+  for (const step of [
+    { as: "alice", seed: true },
+    { as: "phone", seed: true },
+    { as: "carol", seed: true },
+    { as, seed: false },
+    { as, seed: "yes" },
+    { as, seed: true, rows: [row] },
+    { as, seed: true, app: "other" },
+    { as, seed: true, closeApp: true },
+    { as, closeApp: false },
+    { as, closeApp: 1 },
+    { as, closeApp: true, online: false },
+    { as, closeApp: true, call: "list" },
+    { as, closeApp: true, expect: null },
+  ])
+    assert.throws(() => run({ ...deviceTest, fixtures, steps: [step] }));
+});
+
+const withFixture = (mac: object) => run({ ...deviceTest, fixtures: { mac } });
+
+test("only distinct bounded shared keys can be seeded, with no grants or write overrides", () => {
+  const rows = [row, { ...row, table: "shared/v1/Other" }];
+  assert.deepEqual(withFixture({ rows }).fixtures?.mac.rows, rows);
+  for (const patch of [
+    { table: "Permission" },
+    { table: "shared/v1/../Grant" },
+    { table: "shared/v1/Has/slash" },
+    { table: "shared/v1/" + "a".repeat(65) },
+    { table: "\0stamp:shared/v1/Envelope" },
+    { key: "00".repeat(513) },
+    { key: "F" },
+    { value: "12GG" },
+    { value: null },
+    { value: "00".repeat(2 * 1024 * 1024 + 1) },
+    { check: false },
+    { expect: null },
+    { app: "other" },
+  ])
+    assert.throws(() => withFixture({ rows: [{ ...row, ...patch }] }));
+  assert.throws(() => withFixture({ rows: [] }));
+  assert.throws(() => withFixture({ rows: [row, { ...row, key: "0a", value: "01" }] }), /Duplicate/);
+  assert.throws(() => withFixture({ rows: Array(257).fill(row) }), /count/);
+});
+
+test("a fixture cannot grant signing or define ambiguous key and box answers", () => {
+  for (const fixture of [
+    { sign: [{ secret: opening.secret }] },
+    { pub: [{ ...pub, label: "" }] },
+    { pub: [{ ...pub, label: "Too/Long" }] },
+    { pub: [{ ...pub, label: "k".repeat(33) }] },
+    { pub: [{ ...pub, value: "02" }] },
+    { pub: [pub, { ...pub, value: "03" + "12".repeat(32) }] },
+    { decap: [opening, { ...opening, ...item, secret: "12".repeat(32) }] },
+    { decap: [{ ...opening, key: { kind: "first-contact", label: pub.label } }] },
+    { decap: [{ ...opening, key: { ...key, kind: "child" } }] },
+    { decap: [{ ...opening, key: { kind: "plain" } }] },
+    { decap: [{ ...opening, key: { ...key, label: "-invalid" } }] },
+    { decap: [{ ...opening, context: "" }] },
+    { decap: [{ ...opening, context: "00".repeat(257) }] },
+    { decap: [{ ...opening, eph: "01" }] },
+    { decap: [{ ...opening, secret: "00".repeat(31) }] },
+    { decap: [{ ...opening, app: "other" }] },
+  ])
+    assert.throws(() => withFixture(fixture));
+});
+
+const decap = { op: "ks/app-decap", app: "demo", key, items: [item] };
+const getPub = { op: "ks/app-pub", app: "demo", label: pub.label };
+const expected = pub.value.toLowerCase();
+
+test("test boxes match the actor, key, ephemeral key and context in request order", async () => {
+  const second = { ...opening, context: "00", secret: "11".repeat(32) };
+  const mac = fixtureDoor("demo", { pub: [pub], decap: [opening, second] });
+  const phone = fixtureDoor("demo", fixtures.phone);
+  assert.deepEqual(await mac(getPub), { ok: true, value: { key: expected } });
+  assert.deepEqual(await mac({ ...decap, expected, items: [{ ...item, context: "00" }, item] }), {
+    ok: true,
+    value: { secrets: [second.secret, opening.secret.toLowerCase()] },
+  });
+  assert.deepEqual(await phone({ ...decap, key: first }), {
+    ok: true,
+    value: { secrets: [fixtures.phone.decap[0].secret] },
+  });
+  await assert.rejects(phone(decap));
+  await assert.rejects(phone(getPub));
+  await assert.rejects(mac({ ...decap, key: first }));
+  await assert.rejects(phone({ ...decap, key: first, expected }));
+  await assert.rejects(phone({ ...decap, key: { ...first, label: pub.label } }));
+});
+
+test("a test key mismatch refuses the whole batch without returning any captured secrets", async () => {
+  const other = { label: "alt", value: "03" + "ab".repeat(32) };
+  const mac = fixtureDoor("demo", { ...fixtures.mac, pub: [pub, other] });
+  for (const request of [
+    { ...getPub, app: "other" },
+    { ...getPub, label: "other" },
+    { ...decap, app: "other" },
+    { ...decap, op: "ks/app-sign" },
+    { ...decap, op: "ks/app-xpub" },
+    { ...decap, op: "ks/account-keys" },
+    { ...decap, key: undefined },
+    { ...decap, key: { ...key, kind: "child" } },
+    { ...decap, key: { ...key, label: "other" } },
+    { ...decap, expected: other.value },
+    { ...decap, items: [] },
+    { ...decap, items: [item, { ...item, context: "00" }] },
+    { ...decap, items: [{ ...item, eph: expected }] },
+  ])
+    await assert.rejects(
+      mac(request),
+      /^Error: (Unexpected fixture (app|key)|Missing test (public key|box)|Unsupported test key request)$/,
     );
 });
