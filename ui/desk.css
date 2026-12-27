@@ -2700,6 +2700,11 @@ p.debug-hint {margin:8px 0 0}
 #dev-text.dev-prose dd p { font-size: 14px; margin-bottom: 0; }
 #dev-git { background: var(--deep); border-radius: 8px; padding: 12px 20px; }
 #dev-git code { color: var(--accent); display: block; margin-bottom: 12px; }
+#fork-source { white-space: pre-line; }
+#fork-review { margin-bottom: 16px; }
+#fork-review summary { cursor: pointer; color: var(--accent); }
+#fork-path { width: 100%; margin-top: 8px; }
+#fork-preview { background: var(--deep); padding: 12px; max-height: 14rem; overflow: auto; font-size: 13px; }
 #fork-error { color: #ffbb9b; }
 #fork-form .dev-line { justify-content: flex-end; }
 @media(max-width:900px) {

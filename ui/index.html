@@ -274,7 +274,7 @@
           <path d="M6 8v8m12-7c0 5-12 1-12 7" /></svg
         ><span id="branch">Git</span></button
       ><button class="plain" id="github-view" title="Browse GitHub branches and revision history">GitHub</button
-      ><button class="plain" id="explore" aria-haspopup="dialog" aria-controls="developer" title="Explore an App Store release">Explore</button
+      ><button class="plain" id="explore" aria-haspopup="dialog" aria-controls="developer" title="Explore an App Store release or fork a source link">Explore</button
       ><button class="plain" id="verify" title="Rebuild a release from source">Verify</button><span class="spacer"></span><span id="cursor"></span
       ><span id="target"></span>
     </footer>
@@ -321,16 +321,16 @@
     </dialog>
     <dialog id="developer" aria-labelledby="developer-title">
       <div class="dev-line">
-        <h2 id="developer-title">Explore the App Store</h2>
+        <h2 id="developer-title">Explore apps and source</h2>
         <span class="dev-tag">Read only</span>
         <button class="icon" id="dev-close" aria-label="Close explorer">×</button>
       </div>
       <form class="dev-line" id="dev-form">
-        <input id="dev-account" aria-label="App account" placeholder="@account" maxlength="25" required autocapitalize="off" spellcheck="false" />
+        <input id="dev-account" aria-label="App account or PsiDE source link" placeholder="@account or PsiDE source link" maxlength="2048" autocomplete="off" required autocapitalize="off" spellcheck="false" />
         <button id="dev-read">Explore</button>
         <select id="dev-history" aria-label="Release history" hidden></select>
       </form>
-      <p role="status" id="dev-status">Enter an app account to inspect its current release.</p>
+      <p role="status" id="dev-status">Enter an app account to inspect its release or paste a PsiDE source link from this network.</p>
       <section id="dev-content" hidden>
         <div class="dev-line">
           <code id="dev-cid"></code>
@@ -362,11 +362,16 @@
     <dialog id="dev-import" aria-labelledby="fork-title">
       <h2 id="fork-title">Fork locally</h2>
       <p id="fork-source"></p>
+      <details id="fork-review" hidden>
+        <summary>Inspect source files</summary>
+        <select id="fork-path" aria-label="Source file"></select>
+        <pre id="fork-preview" tabindex="0"></pre>
+      </details>
       <form id="fork-form">
         <label for="fork-account">New app account</label>
         <input id="fork-account" required maxlength="24" autocapitalize="off" spellcheck="false" placeholder="myapp" />
-        <p>The fork gets its own local Git repository, starting with the released snapshot. Earlier upstream commits are not included. Review account references in service code before building.</p>
-        <p>No account will be registered and nothing will be published.</p>
+        <p>The local Git history starts with this snapshot. Review service code and account references before building.</p>
+        <p>Creating a fork won’t build, register or publish anything.</p>
         <p id="fork-error" role="alert"></p>
         <div class="dev-line">
           <button type="button" id="fork-cancel">Cancel</button>

@@ -2,6 +2,8 @@
 
 Build and test Psibase apps in Home. This repository contains the [editor](ui), [client plugin](client-plugin), [terminal view](cli-view), [project templates](templates) and [test chain](test-chain). The compiler tools and dependency archives come from the SDK identified by `pside.lock`. The publication changes on this branch require updated client APIs. See [Testing atomic publication](docs/publication.md) for the matching platform workspace and the limits of the released SDK.
 
+Use **Explore** to [review and fork source directly from Files](docs/source-links.md), including projects without an App Store listing.
+
 ## Run this checkout’s tests
 
 In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and enter **gofractally/pside**. On Mac, choose **Clone with Git**. From the editor, open **Tests**, select this checkout under **Workspace** and choose **Run all**. Choose **Discover** to run an individual suite or case. PsiDE reads [the test manifest](tests/pside.json) and the tests from this checkout. No example bundle or deployment is required.

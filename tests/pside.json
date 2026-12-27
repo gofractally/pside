@@ -1,6 +1,7 @@
 {
   "entry": "tests/web.ts",
   "imports": {
+    "./store-read.mjs": "tests/offline-store.ts",
     "../ui/audit-cli.mjs": "ui/audit-cli.mts",
     "./audit-project.mjs": "ui/audit-project.mts",
     "./ai-audit.mjs": "ui/ai-audit.mts",

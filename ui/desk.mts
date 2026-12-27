@@ -274,7 +274,7 @@ async function rememberRemote(key: string, before: Remote|undefined, next?: Remo
     tx.onabort = () => reject(tx.error || Error("GitHub link changed in another tab. Reopen Git history."));
   });
 }
-async function addWorkspace(name: string, copy: Tree, imported?: Imported, signal?: AbortSignal, owner?: string|null) {
+async function addWorkspace(name: string, copy: Tree, imported?: Imported, signal?: AbortSignal, owner?: string|null, deferBuild = false) {
   const id = (owner ? privatePrefix + owner + ":" : "user-") + crypto.randomUUID();
   const opening = imported?.gitRepo && {name, signal, owner};
   checkOwner(id);
@@ -286,7 +286,7 @@ async function addWorkspace(name: string, copy: Tree, imported?: Imported, signa
   signal?.throwIfAborted();
   checkOwner(id);
   if (![...select.options].some(o => o.value === id)) select.add(new Option(name, id));
-  await activate(id, copy);
+  await activate(id, copy, false, undefined, deferBuild);
 }
 $("starter-type").onchange = () => {
   const type = $("starter-type").value;
@@ -2041,6 +2041,9 @@ if (
   select.value = recent;
 select.onchange = () => activate(select.value).catch((e) => say(e.message));
 catalog = await apiCatalog();
-const exploreOnOpen = new URLSearchParams(location.search).has("explore");
+const exploreOnOpen = new URLSearchParams(location.search).has("explore") || location.hash.startsWith("#fork=");
 await activate(select.value, undefined, false, undefined, exploreOnOpen);
-attachDeveloper({ network: () => bridge.network, open: addWorkspace });
+attachDeveloper({
+  network: () => bridge.network,
+  open: (name, copy, imported) => addWorkspace(name, copy, imported, undefined, undefined, true),
+});

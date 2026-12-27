@@ -12,6 +12,7 @@ const utf8 = new TextDecoder("utf-8", {fatal:true});
 type Replacement = [string, string];
 type Member = ApiType | Method;
 type IndexedRelease = DeveloperRelease & { methods: Method[]; types: ApiType[] };
+type LinkedSource = {source: Tree; cid:string; digest:string; network:string; fragment:string};
 type ExplorerOptions = {
   network(): string | null | undefined;
   open(name:string, files:Tree, imported:{gitRepo:Repository}): Promise<unknown>;
@@ -152,11 +153,31 @@ function node<K extends keyof HTMLElementTagNameMap>(tag:K, value:string | null)
   el.textContent = value;
   return el;
 }
+// The only locator we pass to Files is a canonical folder ID. A pasted URL
+// cannot change the network, select an App Store account or supply credentials.
+function sourceLink(value:string, chain:string) {
+  let fragment = value;
+  if (!value.startsWith("#")) {
+    const url = new URL(value);
+    const base = new URL(chain.includes("://") ? chain : "https://" + chain);
+    const home = url.origin === base.protocol + "//home." + base.host && /^\/@pside\/?$/.test(url.pathname);
+    const editor = (url.origin === location.origin || url.origin === base.protocol + "//pside." + base.host) &&
+      [location.pathname, "/", "/index.html"].includes(url.pathname);
+    if (!(editor || home) || url.username || url.password || url.search)
+      throw Error("Open a PsiDE source link from this network.");
+    fragment = url.hash;
+  }
+  const match = /^#fork=(bafybei[a-z2-7]{51}[aeimquy4])&digest=([0-9a-f]{64})$/.exec(fragment);
+  if (!match) throw Error("Expected a PsiDE source link with a folder CID and SHA-256 fingerprint.");
+  return {cid:match[1], digest:match[2], fragment};
+}
+
 export function attachDeveloper({ network, open, readRelease = inspectRelease }: ExplorerOptions) {
   const dialog = $("developer", HTMLDialogElement), importer = $("dev-import", HTMLDialogElement);
   const status = $("dev-status"), content = $("dev-content");
   const account = $("dev-account", HTMLInputElement), history = $("dev-history", HTMLSelectElement);
   let release:IndexedRelease | undefined, sequence = 0, busy = false;
+  let linked: LinkedSource | undefined;
   let markdown: (parent:HTMLElement, content:string) => void;
   const list = $("dev-list"), search = $("dev-search", HTMLInputElement);
   const path = $("dev-path"), body = $("dev-text"), original = $("dev-original");
@@ -357,6 +378,27 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
     content.hidden = false;
     section(sections.find(key => current[key].length) || "git");
   };
+  function promptFork(label:string, files?:Tree) {
+    $("fork-error").textContent = "";
+    const target = $("fork-account", HTMLInputElement);
+    target.value = "";
+    $("fork-source").textContent = label;
+    const review = $("fork-review", HTMLDetailsElement);
+    review.open = false;
+    review.hidden = !files;
+    if (files) {
+      const paths = $("fork-path", HTMLSelectElement);
+      paths.replaceChildren(...[...files.keys()].map(path => new Option(path,path)));
+      paths.value = "pside.json";
+      const preview = () => {
+        $("fork-preview").textContent = displayFile(files.get(paths.value),paths.value);
+      };
+      paths.onchange = preview;
+      preview();
+    }
+    importer.showModal();
+    target.focus();
+  }
   const load = async (name:string, version?:string) => {
     const id = ++sequence;
     release = undefined;
@@ -366,7 +408,27 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
     status.textContent = "Checking the release folder…";
     try {
       const chain = network();
-      if (!chain) throw Error("Open PsiDE on your network to browse the App Store.");
+      if (!chain) throw Error("Open PsiDE on your network to read apps and source links.");
+      if (name.startsWith("#") || name.includes("://")) {
+        const link = sourceLink(name, chain);
+        const { readStore } = await import("./store-read.mjs");
+        const tree: {files:Tree; cid:string} = await readStore(chain, link.cid, (line?:string) => {
+          if (sequence === id && line) status.textContent = line;
+        });
+        if (!dialog.open || sequence !== id) return;
+        const { files } = tree;
+        if (tree.cid !== link.cid) throw Error("Unexpected source folder. Nothing was imported.");
+        const { inspectSourceFork } = await import("./source-fork.mjs");
+        const { account: original } = await inspectSourceFork(files, link.cid, link.digest);
+        if (!dialog.open || sequence !== id) return;
+        if (network() !== chain) throw Error("Network changed. Reopen the link on the original network.");
+        linked = {...link, source:files, network:chain};
+        status.textContent = "Source checked. Press Explore to review it again.";
+        promptFork("@" + original + " · " + files.size + " files · " + byteCount(files).toLocaleString() +
+          " bytes\nCID " + link.cid + "\nSHA-256 " + link.digest +
+          "\nThe files match the link. Check who shared it before trusting this code.", files);
+        return;
+      }
       markdown ??= (await import("./doc-markdown.mjs")).markdown;
       const result = await readRelease(chain, name, version, (line) => {
         if (sequence === id) status.textContent = line;
@@ -377,7 +439,7 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
         ? "This revision may no longer be available. Press Explore for the current release. " : "") + message(error);
     }
   };
-  $("dev-form").onsubmit = (event) => { event.preventDefault(); load(account.value); };
+  $("dev-form").onsubmit = (event) => { event.preventDefault(); load(account.value.trim()); };
   history.onchange = () => { if (release) load(release.account, history.value); };
   $("dev-views").onclick = (event) => {
     const name = event.target instanceof HTMLElement ? event.target.dataset.view : undefined;
@@ -398,22 +460,32 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
   };
   $("dev-fork", HTMLButtonElement).onclick = () => {
     if (!release) return;
-    $("fork-error").textContent = "";
-    $("fork-account", HTMLInputElement).value = "";
-    $("fork-source").textContent = "Create a separate project from @" + release.account + " · " + release.cid;
-    importer.showModal();
+    promptFork("Create a separate project from @" + release.account + " · " + release.cid);
+  };
+  importer.onclose = () => {
+    if (!linked) return;
+    linked = undefined;
+    const paths = $("fork-path", HTMLSelectElement);
+    paths.onchange = null;
+    paths.replaceChildren();
+    $("fork-preview").textContent = "";
   };
   importer.oncancel = (event) => { if (busy) event.preventDefault(); };
   $("fork-cancel", HTMLButtonElement).onclick = () => importer.close();
   $("fork-form").onsubmit = async (event) => {
     event.preventDefault();
-    if (busy || !release) return;
+    if (busy || !importer.open || !(linked || release)) return;
     busy = true;
     const next = $("fork-account", HTMLInputElement).value.trim();
     $("fork-create", HTMLButtonElement).disabled = $("fork-cancel", HTMLButtonElement).disabled = $("fork-account", HTMLInputElement).disabled = true;
     try {
-      const { files, gitRepo } = await forkRelease(release, next);
+      if (linked && network() !== linked.network) throw Error("Network changed. Review the source again.");
+      const { files, gitRepo } = linked
+        ? await (await import("./source-fork.mjs")).prepareSourceFork(linked.source, linked.cid, linked.digest, next)
+        : await forkRelease(release!, next);
       await open(next, files, {gitRepo});
+      if (linked && location.hash === linked.fragment)
+        window.history.replaceState(window.history.state, "", location.pathname + location.search);
       importer.close();
       dialog.close();
     } catch (error) {
@@ -425,11 +497,18 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
   };
   const launch = () => {
     const query = new URLSearchParams(location.search);
-    if (!query.has("explore") || importer.open) return;
+    const source = location.hash.startsWith("#fork=");
+    if (importer.open || !(source || query.has("explore"))) return;
     if (!dialog.open) dialog.showModal();
-    load(query.get("explore") ?? "", query.get("revision") ?? undefined);
+    if (source) load(location.hash);
+    else load(query.get("explore") ?? "", query.get("revision") ?? undefined);
   };
   if (!network()) $("explore").hidden = true;
-  window.addEventListener("popstate", launch);
+  window.addEventListener("popstate", () => {
+    if (!location.hash.startsWith("#fork=")) launch();
+  });
+  window.addEventListener("hashchange", () => {
+    if (location.hash.startsWith("#fork=")) launch();
+  });
   launch();
 }
