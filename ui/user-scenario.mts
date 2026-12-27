@@ -6,6 +6,8 @@ export type Step = {
   call?: string;
   wait?: boolean;
   online?: boolean;
+  closeApp?: true;
+  seed?: true;
   status?: Partial<DeviceStatus>;
   frame?: string;
   presented?: boolean;
@@ -26,7 +28,20 @@ export type DeviceStatus = {
   pluginLoaded: boolean;
   synced: boolean;
 };
+// Test data only. Opaque PSSZ rows and captured, disposable Vault answers
+// are scoped to one actor and the project, never another app or a real Vault.
+export type Fixture = {
+  rows?: { table: string; key: string; value: string }[];
+  pub?: { label: string; value: string }[];
+  decap?: {
+    key: { kind: "plain"; label: string } | { kind: "first-contact" };
+    eph: string;
+    context: string;
+    secret: string;
+  }[];
+};
 export type Scenario = {
+  fixtures?: Record<string, Fixture>;
   app: string;
   users: string[];
   devices?: Record<string, string>;
@@ -61,6 +76,64 @@ function fields(v: unknown, keys: string[], where: string) {
   for (const key of Object.keys(v))
     required(keys.includes(key), "Unknown field " + key + " in " + where);
 }
+function checkFixture(f: Fixture) {
+  fields(f, ["rows", "pub", "decap"], "fixture");
+  const hex = (v: unknown, min: number, max = min) =>
+    typeof v === "string" &&
+    v.length >= min * 2 &&
+    v.length <= max * 2 &&
+    v.length % 2 === 0 &&
+    !/[^a-fA-F0-9]/.test(v);
+  const label = (v: unknown) => text(v) && /^[a-z0-9][a-z0-9._-]{0,31}$/.test(v);
+  for (const v of Object.values(f))
+    required(Array.isArray(v) && v.length > 0 && v.length <= 256, "Invalid fixture count");
+  let size = 0;
+  const seen = new Set<string>();
+  for (const { table, key, value } of f.rows ?? []) {
+    required(
+      typeof table === "string" &&
+        /^shared\/v1\/[A-Za-z][A-Za-z0-9_]{0,63}$/.test(table) &&
+        hex(key, 0, 512) &&
+        hex(value, 0, 2097152),
+      "Invalid shared fixture row",
+    );
+    const id = table + "/" + key.toLowerCase();
+    required(
+      !seen.has(id) && (size += value.length) <= 8388608,
+      "Duplicate or oversized fixture rows",
+    );
+    seen.add(id);
+  }
+  for (const row of f.rows ?? []) fields(row, ["table", "key", "value"], "row");
+  for (const item of f.pub ?? []) {
+    fields(item, ["label", "value"], "pub");
+    required(label(item.label) && hex(item.value, 33), "Invalid public key fixture");
+    const id = "pub:" + item.label;
+    required(!seen.has(id), "Duplicate public key fixture");
+    seen.add(id);
+  }
+  for (const item of f.decap ?? []) {
+    fields(item, ["key", "eph", "context", "secret"], "decap");
+    const k = item.key;
+    fields(k, k?.kind === "plain" ? ["kind", "label"] : ["kind"], "key");
+    required(
+      (k.kind === "first-contact" || (k.kind === "plain" && label(k.label))) &&
+        hex(item.eph, 33) &&
+        hex(item.context, 1, 256) &&
+        hex(item.secret, 32),
+      "Invalid decap fixture",
+    );
+    const id = [
+      "decap",
+      k.kind,
+      k.kind === "plain" ? k.label : "",
+      item.eph.toLowerCase(),
+      item.context.toLowerCase(),
+    ].join(":");
+    required(!seen.has(id), "Duplicate decap fixture");
+    seen.add(id);
+  }
+}
 // Selections refer to an actor, never an account supplied by a frame.
 // The worker, event filter and introduction provider all use this mapping.
 export function actorAccount(s: Scenario, actor: string): string {
@@ -71,7 +144,7 @@ export function readScenario(script: string): Scenario {
   const s: Scenario = JSON.parse(script);
   fields(
     s,
-    ["app", "users", "steps", "plugin", "services", "sync", "frame", "devices", "home"],
+    ["app", "users", "steps", "plugin", "services", "sync", "frame", "devices", "home", "fixtures"],
     "scenario",
   );
   required(
@@ -106,6 +179,11 @@ export function readScenario(script: string): Scenario {
     !s.home || !s.sync,
     "A Home-only session starts without a plugin. Use a status step instead of a page sync event.",
   );
+  if (s.fixtures !== undefined) {
+    required(!!s.home, "Fixtures require Home test devices");
+    fields(s.fixtures, s.users, "fixtures");
+    for (const f of Object.values(s.fixtures)) checkFixture(f);
+  }
   if (s.frame !== undefined) {
     const f = s.frame;
     fields(f, ["entry", "schema", "contacts"], "frame");
@@ -168,6 +246,18 @@ export function readScenario(script: string): Scenario {
       continue;
     }
     required(text(step.as) && s.users.includes(step.as), "Unknown actor in " + where);
+    if (step.closeApp !== undefined || step.seed !== undefined) {
+      const seeding = step.seed !== undefined;
+      fields(step, ["as", seeding ? "seed" : "closeApp"], where);
+      required(
+        !!s.home &&
+          (seeding
+            ? step.seed === true && !!s.fixtures?.[step.as]?.rows?.length
+            : step.closeApp === true),
+        "Invalid Home app control in " + where,
+      );
+      continue;
+    }
     if (step.online !== undefined) {
       fields(step, ["as", "online"], where);
       required(!!s.home && typeof step.online === "boolean", "Invalid Home connection in " + where);
@@ -248,4 +338,47 @@ export function readScenario(script: string): Scenario {
       );
   }
   return s;
+}
+
+// This adapter is installed only inside a disposable client worker. Match
+// every requested item. There is no fallback to a browser or system Vault.
+export function fixtureDoor(app: string, fixture: Fixture) {
+  type Request = {
+    app: string;
+    op: string;
+    expected?: string;
+    label?: string;
+    key?: { kind: string; label?: string };
+    items?: { eph: string; context: string }[];
+  };
+  return async (r: Request) => {
+    required(r.app === app, "Unexpected fixture app");
+    if (r.expected !== undefined)
+      required(
+        r.op === "ks/app-decap" &&
+          r.key?.kind === "plain" &&
+          !!fixture.pub?.some(
+            (p) => p.label === r.key?.label && p.value.toLowerCase() === r.expected,
+          ),
+        "Unexpected fixture key",
+      );
+    if (r.op === "ks/app-pub") {
+      const row = fixture.pub?.find((p) => p.label === r.label);
+      required(!!row, "Missing test public key");
+      return { ok: true, value: { key: row.value.toLowerCase() } };
+    }
+    required(r.op === "ks/app-decap" && !!r.items?.length, "Unsupported test key request");
+    const secrets = r.items.map(({ eph, context }) => {
+      const row = fixture.decap?.find(
+        (d) =>
+          d.key.kind === r.key?.kind &&
+          (d.key.kind === "plain" ? d.key.label === r.key.label : r.key.label === undefined) &&
+          d.eph.toLowerCase() === eph &&
+          d.context.toLowerCase() === context,
+      );
+      required(!!row, "Missing test box");
+      return row.secret.toLowerCase();
+    });
+    return { ok: true, value: { secrets } };
+  };
 }

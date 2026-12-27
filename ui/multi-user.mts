@@ -7,8 +7,8 @@ import { failure, fromHex, toHex, memoryBackend } from "./sdk/live-host.mjs";
 import { isAccountName } from "./sdk/account-codec.mjs";
 import type { SourceFiles } from "./typecheck.mjs";
 
-import { actorAccount, readScenario, required, visibleTo } from "./user-scenario.mjs";
-import type { DeviceStatus, Step, WireEvent } from "./user-scenario.mjs";
+import { actorAccount, fixtureDoor, readScenario, required, visibleTo } from "./user-scenario.mjs";
+import type { DeviceStatus, Fixture, Step, WireEvent } from "./user-scenario.mjs";
 
 type Start = {
   account: string;
@@ -19,6 +19,7 @@ type Start = {
   block: number;
   time: number;
   plugin?: Uint8Array;
+  fixture?: Fixture;
   verifiers: string[];
 };
 type Raw = { body: Uint8Array; block: number };
@@ -48,8 +49,10 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
   let dispatch: (request: { id: number }) => void;
   const events = new Map<number, { name: string; value: unknown }>();
   let eventId = 0;
-  let shared: { tables: object; close(): void } | undefined;
-  let page: ReturnType<typeof openPage>, sink: Sink | undefined;
+  let shared:
+    Awaited<ReturnType<typeof import("./sdk/device-sync.mjs").createDeviceClient>> | undefined;
+  let closeApp: () => void, seed: () => Promise<void>;
+  let page: ReturnType<typeof openPage> | undefined, sink: Sink | undefined;
   let seq = 0,
     block = 0,
     time = 0;
@@ -149,44 +152,64 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
         },
       });
     }
-    page = openPage({
-      onPluginLoad: (name: string) => {
-        if (device && name === account) port.postMessage({ op: "pluginLoaded" });
-      },
-      tables: shared?.tables,
-      home: !!device,
-      ...config,
-      mods,
-      block: () => block,
-      raw,
-      localEvents,
-      commit: ({ actions, evidence = [] }: Commit) =>
-        ask<Receipt>({
-          op: "submit",
-          actions: actions.map((a) => ({
-            service: a.service,
-            method: a.method,
-            bytes: toHex(a.data),
-          })),
-          evidence: evidence.map((e) => ({
-            service: e.verifyService,
-            claim: toHex(e.claim),
-            proof: toHex(e.proof),
-          })),
-        }).catch((e) => {
-          throw Error(failure("chain", human(e)));
-        }),
-      log: (line: string) => port.postMessage({ op: "log", line }),
-      send: (message: Reply) => {
-        if (message.type === "reply") ui.postMessage({ op: "reply", ...message });
-        else if (message.type === "approval") port.postMessage({ op: "page", message });
-      },
-      onEvent: (name: string, value: unknown) => {
-        // Count the original payload only after it reached this user's page.
-        events.set(++eventId, { name, value });
-        ui.postMessage({ op: "event", id: eventId, name, value });
-      },
-    });
+    const { fixture } = config;
+    const create = () =>
+      openPage({
+        appKeys: fixture?.pub || fixture?.decap ? fixtureDoor(account, fixture) : undefined,
+        onPluginLoad: (name: string) => {
+          if (device && name === account) port.postMessage({ op: "pluginLoaded" });
+        },
+        tables: shared?.tables,
+        home: !!device,
+        ...config,
+        mods,
+        block: () => block,
+        raw,
+        localEvents,
+        commit: ({ actions, evidence = [] }: Commit) =>
+          ask<Receipt>({
+            op: "submit",
+            actions: actions.map((a) => ({
+              service: a.service,
+              method: a.method,
+              bytes: toHex(a.data),
+            })),
+            evidence: evidence.map((e) => ({
+              service: e.verifyService,
+              claim: toHex(e.claim),
+              proof: toHex(e.proof),
+            })),
+          }).catch((e) => {
+            throw Error(failure("chain", human(e)));
+          }),
+        log: (line: string) => port.postMessage({ op: "log", line }),
+        send: (message: Reply) => {
+          if (message.type === "reply") ui.postMessage({ op: "reply", ...message });
+          else if (message.type === "approval") port.postMessage({ op: "page", message });
+        },
+        onEvent: (name: string, value: unknown) => {
+          // Count the original payload only after it reached this user's page.
+          events.set(++eventId, { name, value });
+          ui.postMessage({ op: "event", id: eventId, name, value });
+        },
+      });
+    if (!device) page = create();
+    seed = async () => {
+      required(!!shared && !!fixture?.rows?.length && !page, "Seed only a closed app");
+      required(
+        await shared.tables.apply(
+          account,
+          fixture.rows.map((row) => ({ ...row, check: true, expect: null })),
+        ),
+        "Fixture row already exists",
+      );
+    };
+    closeApp = () => {
+      required(!!device && !!page && active === undefined, "No idle app to close");
+      page.close();
+      page = undefined;
+      required(!subscriptions.size, "App subscriptions survived close");
+    };
     // Only expose this page's call interface. Identity, session, the ledger,
     // raw queries, decisions and transaction submission stay in the worker.
     let active: number | undefined;
@@ -199,6 +222,8 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
             Number.isSafeInteger(m.id) && m.id > 0 && typeof m.method === "string",
             "Invalid plugin call",
           );
+          required(active !== undefined || !device, "No Home app request");
+          page ??= create();
           await page.handle({
             type: "call",
             session: config.session,
@@ -234,7 +259,11 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
     try {
       if (m.op === "init") await open(m.config);
       else if (m.op === "page") dispatch(m.request);
-      else if (m.op === "response") {
+      else if (m.op === "closeApp" || m.op === "seed") {
+        if (m.op === "closeApp") closeApp();
+        else await seed();
+        port.postMessage({ op: "controlled", id: m.id });
+      } else if (m.op === "response") {
         const p = pending.get(m.seq);
         pending.delete(m.seq);
         if (m.error) p?.reject(Error(m.error));
@@ -267,6 +296,8 @@ function stepLabel(step: Step) {
   if (step.reset) return "Clear observations";
   if (step.presented) return "Authenticated dock.peer presence";
   const actor = step.as + " · ";
+  if (step.seed) return actor + "Seed shared rows";
+  if (step.closeApp) return actor + "Close app, keep Home open";
   if (step.status) return actor + "Home sync";
   if (step.online !== undefined) return actor + (step.online ? "Reconnect" : "Disconnect");
   if (step.introductions !== undefined) return actor + "inbound introductions";
@@ -357,6 +388,7 @@ export async function runUsers(
       user,
       changes: 0,
       pluginLoaded: false,
+      controlled: 0,
       session: i + 1,
       port: ports[i],
       opened: false,
@@ -435,6 +467,10 @@ export async function runUsers(
         try {
           if (m.op === "opened") c.opened = true;
           if (m.op === "changed") c.changes++;
+          if (m.op === "controlled") {
+            c.controlled = m.id;
+            c.pluginLoaded = false;
+          }
           if (m.op === "pluginLoaded") c.pluginLoaded = true;
           if (m.op === "error") throw Error(m.error);
           if (m.op === "log") c.log = String(m.line).slice(0, 250);
@@ -494,6 +530,7 @@ export async function runUsers(
         config: {
           account: s.app,
           actor: c.actor,
+          fixture: s.fixtures && own(s.fixtures, c.actor) ? s.fixtures[c.actor] : undefined,
           user,
           session,
           chain: info.chainId,
@@ -561,7 +598,11 @@ export async function runUsers(
         } else {
           const c = clients.find((v) => v.actor === step.as);
           required(!!c, "Unknown actor " + step.as);
-          if (step.call || step.frame) {
+          if (step.closeApp || step.seed) {
+            const id = ++serial;
+            c.port.postMessage({ op: step.seed ? "seed" : "closeApp", id });
+            await until(() => c.controlled === id, label);
+          } else if (step.call || step.frame) {
             const before = head,
               deadline = performance.now() + 30000;
             for (;;) {

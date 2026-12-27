@@ -88,12 +88,24 @@ clpsi pside test . --suite tests/devices.users.json --browser webkit
 ```
 
 * **online** toggles the device introduction and WebRTC connections. The isolated store and any running plugin survive the disconnect. The shared test ledger stays available.
-* **status** waits up to 28 seconds for the requested connection fields. **online** means a signed introduction session is open. **peers** counts open data channels. **synced** requires at least one peer and every connected peer to have finished sync. **sent** and **received** count data channel messages for the lifetime of that device. **pluginLoaded** checks whether Supervisor has requested the project's plugin Wasm by this point. The runner checks that flag separately from network progress.
+* **status** waits up to 28 seconds for the requested connection fields. **online** means a signed introduction session is open. **peers** counts open data channels. **synced** requires at least one peer and every connected peer to have finished sync. **sent** and **received** count data channel messages for the lifetime of that device. **pluginLoaded** checks whether the current app session has loaded the project's plugin Wasm. The runner checks that flag separately from network progress.
+* Use `{"as":"mac","closeApp":true}` after creating a record. This shuts down that device's client host, subscriptions and plugin instances. It keeps Home, storage and the transport alive. The next explicit call starts a fresh host. To prove both apps were closed during transfer, keep the receiver offline until after the sender closes, then check `synced: true` and `pluginLoaded: false` on both before querying either.
 * **introductions** counts authenticated signaling deliveries since the last reset. Check bystander isolation after the other devices finish exchanging data.
 * On a read-only **call**, set `"wait": true` with **expect** to repeat an unmet assertion when a remote update arrives, for up to 30 seconds. The runner waits for the change notification before retrying. Never use it on operations with side effects. A rejected call or committed block prevents retries.
 * Home mode loads a trusted frame per device and no project page script. The first explicit call starts the app's plugin through the Home carrier. Use a status step instead of **sync**, which would wait for a plugin event on every device at startup. A project cannot provide its own **frame** or add tables to the Supervisor sharing policy in this mode.
 
 The SDK runs Supervisor's shared-table policy, row validation, peer synchronization and WebRTC transport. The test supplies a separate memory backend per device and a disposable proof key per account. Its provider authenticates each socket independently and routes a broadcast to the account's other instances. Targeting a stale socket fails. A different account cannot target a sibling even if it knows the socket ID. The test controller hosts the peer connections and sees the test data. This exercises the synchronization protocol without a live Vault, real user keys, persistent browser profiles, a rendered Home menu or external signaling infrastructure.
+
+### Replaying a fetched, sealed record
+
+Use the Mail repository's `tests/devices.users.json` as a working example. Capture disposable bytes from an independent test of a verified fetch. Never put a person's credentials or private messages in a scenario. A test project and its reports are readable by anyone with the checkout.
+
+A Home scenario accepts **fixtures** keyed by device name. Each entry may provide the following arrays.
+
+* **rows** holds `{table,key,value}` for the project's own `shared/v1/` tables. Key and value are hex-encoded binary. A `{"as":"mac","seed":true}` step conditionally inserts them through Supervisor while the app is closed. A collision fails the entire batch. Leave the receiver's rows empty by omitting the field.
+* **pub** holds `{label,value}` for 33-byte test public keys. **decap** holds `{key,eph,context,secret}` for captured test boxes. The selector is `{"kind":"plain","label":"fetched"}` or `{"kind":"first-contact"}`. Each answer matches the requesting app and device, key reference, expected public key if supplied, ephemeral key and context. An unmatched request fails. There is no signing or fallback to a live Vault.
+
+The replay tests reading and replication of previously fetched records. The app's native tests must independently cover sender authentication, creation of the sealed bytes and rejected records. To test an unrelated account, assert zero inbound introductions, zero received frames and the app's own empty result after the positive checks.
 
 ### SDK requirements
 

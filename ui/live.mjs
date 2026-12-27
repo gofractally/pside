@@ -315,7 +315,7 @@ export async function createLab(
 export function openPage({
   account, user, session, chain, mods, meter = new DataMeter(),
   publishCounts = () => {}, raw, localEvents, commit, block, send, log,
-  tables, home = false, onPluginLoad = (_name) => {}, onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
+  tables, appKeys, home = false, onPluginLoad = (_name) => {}, onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
 }) {
     let ended = false;
     const pql = createPql({
@@ -352,6 +352,7 @@ export function openPage({
         return mod;
       },
       pluginAgain: async () => ({ file: "same", block: block() }),
+      appKeys,
       tables: tables ?? createTableStore(user, memoryBackend()),
       subscribed: memorySubscribed(),
       outsideStore: memoryOutside(),

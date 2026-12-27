@@ -28,5 +28,13 @@ declare module "*/sdk/device-sync.mjs" {
     chain: string;
     backend: object;
     onChange(app: string, tables: string[], keys: ReadonlyMap<string, string[]>): void;
-  }): Promise<{ tables: object; close(): void }>;
+  }): Promise<{
+    tables: {
+      apply(
+        app: string,
+        rows: { table: string; key: string; value: string; check: true; expect: null }[],
+      ): Promise<boolean>;
+    };
+    close(): void;
+  }>;
 }
