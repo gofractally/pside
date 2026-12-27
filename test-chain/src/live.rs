@@ -6,7 +6,7 @@ use psibase::{Claim, StatusRow, Tapos};
 use std::{cell::RefCell, rc::Rc};
 
 // Stage the compiled project as raw bytes outside the bounded script buffer.
-// Boot consumes a staged app/query pair or the complete Tickets trio once.
+// Boot consumes a staged service, app/query pair or the complete Tickets trio once.
 // A new pair may never replace an existing service or local identity.
 const PROJECT: [&str; 3] = ["tickets", "tickets+1", "verify-tkt"];
 const MAX_MODULE: usize = 8 << 20;
@@ -46,7 +46,11 @@ fn project_modules(
         if !psibase::is_account_name(name) || name.starts_with("x-") || name == "psi" {
             return Err("Choose a new primary service account".into());
         }
-        vec![name.to_owned(), format!("{name}+1")]
+        if expected.len() == 1 {
+            vec![name.to_owned()]
+        } else {
+            vec![name.to_owned(), format!("{name}+1")]
+        }
     } else {
         PROJECT.map(String::from).to_vec()
     };

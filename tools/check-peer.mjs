@@ -22,7 +22,7 @@ async function asset(path) {
   }
 }
 async function exercise(
-  { createPeerIntro, createIntroAuthority, MessageEnvelope, ticketWhose, createPeerDock },
+  { createPeerIntro, createDeviceIntro, createIntroAuthority, MessageEnvelope, ticketWhose, createPeerDock },
   schema,
 ) {
   const checks = [];
@@ -247,6 +247,107 @@ async function exercise(
       "teardown closed all sessions",
     );
     await rejects(() => lab.ready(), /closed/);
+    // Three devices of one account exercise both forms of XIntro addressing.
+    // A different account must see nothing even with an active listener.
+    const devices = await createDeviceIntro({
+      mac: "alice",
+      phone: "alice",
+      tablet: "alice",
+      carol: "carol",
+    });
+    try {
+      const got = { mac: [], phone: [], tablet: [], carol: [] };
+      const listen = (actor) =>
+        devices.openIntro(actor, (instance, data) =>
+          got[actor].push({ instance, data }),
+        );
+      await rejects(() => listen("alice"), /Unknown peer device/);
+      const [mac, phone, tablet, carol] = await Promise.all(
+        Object.keys(got).map(listen),
+      );
+      await rejects(() => listen("mac"), /already connected/);
+      check(
+        new Set([mac, phone, tablet, carol].map((item) => item.instance))
+          .size === 4,
+        "distinct simultaneous device identities",
+      );
+      await mac.send(new Uint8Array([1, 2, 3]));
+      await until(() => got.phone.length === 1 && got.tablet.length === 1);
+      check(
+        got.phone[0].instance === mac.instance &&
+          got.tablet[0].instance === mac.instance,
+        "broadcast to sibling devices only",
+      );
+      check(
+        got.phone[0].data[2] === 3 &&
+          got.phone[0].data.buffer !== got.tablet[0].data.buffer,
+        "independent byte payloads",
+      );
+      await tablet.send(new Uint8Array([7]), phone.instance);
+      await until(() => got.phone.length === 2);
+      check(
+        got.phone[1].instance === tablet.instance && got.phone[1].data[0] === 7,
+        "target one sibling",
+      );
+      check(
+        got.mac.length === 0 &&
+          got.tablet.length === 1 &&
+          got.carol.length === 0,
+        "no echo, duplicate or cross-account notification",
+      );
+      await rejects(
+        () => carol.send(new Uint8Array([5]), phone.instance),
+        /no-instance/,
+      );
+      await rejects(
+        () => phone.send(new Uint8Array([6]), carol.instance),
+        /no-instance/,
+      );
+      phone.close();
+      await rejects(
+        () => mac.send(new Uint8Array([9]), phone.instance),
+        /no-instance/,
+      );
+      const fresh = await listen("phone");
+      check(
+        fresh.instance !== phone.instance,
+        "reconnect changes ephemeral identity",
+      );
+      await rejects(
+        () => mac.send(new Uint8Array([9]), phone.instance),
+        /no-instance/,
+      );
+      await mac.send(new Uint8Array([10]), fresh.instance);
+      await until(() => got.phone.length === 3);
+      check(
+        got.phone[2].data[0] === 10 &&
+          got.carol.length === 0 &&
+          devices.stats().inbound.carol === 0,
+        "Carol receives zero introductions",
+      );
+      await carol.send(new Uint8Array([23]));
+      check(
+        devices.stats().delivered === 4,
+        "absent sibling fanout discloses no presence",
+      );
+      const throttled = await Promise.allSettled(
+        Array.from({ length: 24 }, (_, i) =>
+          (i % 2 === 0 ? mac : fresh).send(
+            new Uint8Array([i]),
+            tablet.instance,
+          ),
+        ),
+      );
+      const refused = throttled.filter((r) => r.status === "rejected");
+      check(
+        refused.length > 0 && refused.every((r) => r.reason.message === "rate"),
+        "all sibling sockets share one account rate limit",
+      );
+      devices.close();
+      check(devices.stats().active === 0, "device teardown closes sockets");
+    } finally {
+      devices.close();
+    }
     return { passed: checks.length, checks, stats: original };
   } finally {
     lab.close();
@@ -297,7 +398,7 @@ try {
       const report = await page.evaluate(
         async (bytes) => {
           const { exercise } = await import("./check.mjs");
-          const { createPeerIntro, createIntroAuthority } =
+          const { createPeerIntro, createDeviceIntro, createIntroAuthority } =
             await import("./peer-intro.mjs");
           const { createPeerDock } = await import("./peer-dock.mjs");
           const { MessageEnvelope, MessageSchema, ticketWhose } =
@@ -319,6 +420,7 @@ try {
           const report = await exercise(
             {
               createPeerIntro,
+              createDeviceIntro,
               createIntroAuthority,
               MessageEnvelope,
               ticketWhose,

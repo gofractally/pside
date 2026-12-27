@@ -11,12 +11,14 @@ export function runChain(script, signal, users) {
     const worker = startWorker();
     const workers = [worker];
     let stopped = false,
-      intro;
+      intro,
+      lab;
     const dispose = [];
     const stop = () => {
       if (stopped) return;
       stopped = true;
       for (const close of dispose) close();
+      lab?.close();
       intro?.close();
       for (const w of workers) w.terminate();
       clearTimeout(timer);
@@ -33,7 +35,9 @@ export function runChain(script, signal, users) {
     signal?.addEventListener("abort", cancel, { once: true });
     worker.onmessage = ({ data }) => {
       if (data.chainReport === undefined && !data.error) return;
-      if (intro && data.chainReport) data.chainReport.peer = intro.stats();
+      if (intro && data.chainReport) {
+        data.chainReport.peer = intro.stats();
+      }
       stop();
       if (data.error) reject(Error(data.error));
       else resolve(data.chainReport);
@@ -61,17 +65,39 @@ export function runChain(script, signal, users) {
         const { createPeerIntro } = await import("./peer-intro.mjs");
         intro = await createPeerIntro({
           users: scenario.users,
+          devices: scenario.devices,
           app: scenario.app,
           schema: users.schema,
           contacts: scenario.frame.contacts,
         });
+      } else if (scenario.home) {
+        const [{ createDeviceIntro }, { createDeviceLab }] = await Promise.all([
+          import("./peer-intro.mjs"),
+          import("./sdk/device-sync.mjs"),
+        ]);
+        if (stopped) return;
+        intro = await createDeviceIntro(scenario.devices);
         if (stopped) return intro.close();
+        lab = await createDeviceLab({
+          app: scenario.app,
+          devices: scenario.devices,
+          openIntro: intro.openIntro,
+        });
+      }
+      if (intro) {
+        if (stopped) {
+          lab?.close();
+          return intro.close();
+        }
         const { port1, port2 } = new MessageChannel();
         dispose.push(() => port1.close());
         port1.onmessage = async ({ data }) => {
           try {
             if (data.ready) await intro.ready();
-            port1.postMessage({ stats: intro.stats() });
+            const status = data.device
+              ? await intro.inspect(lab, data.device)
+              : undefined;
+            port1.postMessage({ stats: { ...intro.stats(), status } });
           } catch (error) {
             port1.postMessage({ error: String(error) });
           }
@@ -85,11 +111,28 @@ export function runChain(script, signal, users) {
         client.onmessage = worker.onmessage;
         const { port1, port2 } = new MessageChannel();
         const ui = new MessageChannel();
-        dispose.push(mountUser(user, ui.port1, intro, users.src));
-        client.postMessage({ userClient: port2, userFrame: ui.port2 }, [
-          port2,
-          ui.port2,
-        ]);
+        // A Home-only test never loads a project's page or exposes its
+        // device-sync port to the view. Only the trusted worker has it.
+        dispose.push(
+          mountUser(
+            user,
+            ui.port1,
+            scenario.frame ? intro : undefined,
+            scenario.frame ? users.src : undefined,
+          ),
+        );
+        const transfer = [port2, ui.port2];
+        let userDevice;
+        if (lab) {
+          const sync = new MessageChannel();
+          lab.bind(user, sync.port1);
+          userDevice = sync.port2;
+          transfer.push(userDevice);
+        }
+        client.postMessage(
+          { userClient: port2, userFrame: ui.port2, userDevice },
+          transfer,
+        );
         return port1;
       });
       worker.postMessage(

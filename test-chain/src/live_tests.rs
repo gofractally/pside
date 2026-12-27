@@ -236,6 +236,29 @@ fn stage_pair(name: &str, now: u32) -> Value {
 }
 
 #[test]
+fn single_service_responds_without_installing_a_query_account() {
+    // This query has no tables and executes on the primary account.
+    let now = 1_800_000_000u32;
+    let mut s = None;
+    let mut boot = stage_pair("oakfund", now);
+    boot["services"] = json!([boot["services"][1]]);
+    let input = serde_json::to_vec(&boot).unwrap();
+    // A declaration for a single module cannot hide extra staged bytes.
+    assert!(run(&mut s, &input).unwrap_err().contains("complete hash"));
+    let _ = stage_pair("oakfund", now);
+    let [_, query, _] = STAGED.take();
+    STAGED.set([query, Vec::new(), Vec::new()]);
+    let init = request(&mut s, boot);
+    let services = init["services"].as_array().unwrap();
+    assert!(services.iter().any(|row| row["account"] == "oakfund"));
+    assert!(!services.iter().any(|row| row["account"] == "oakfund+1"));
+    let view = read(&mut s, "bob", "oakfund", "{__typename}");
+    assert_eq!(view["__typename"], "Query");
+    let token = read(&mut s, "alice", "tokens", "{tokens(ids:[1]){id precision}}");
+    assert_eq!(token["tokens"][0]["precision"], 4);
+}
+
+#[test]
 fn staging_checks_each_pair_and_rejects_reserved_identities() {
     let now = 1_800_000_000u32;
     let mut s = None;

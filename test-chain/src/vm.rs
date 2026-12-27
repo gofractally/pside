@@ -19,6 +19,9 @@ fn bad(e: impl ToString) -> Error {
 
 pub struct Runtime {
     pub meter: std::cell::RefCell<crate::meter::Meter>,
+    // A staged project with no secondary query service handles its own
+    // HTTP requests. Never infer this from a missing or failed module.
+    pub self_served: Option<String>,
     engine: Engine,
     modules: kit::Modules,
     linker: Linker<Host>,
@@ -89,6 +92,7 @@ impl Runtime {
             engine,
             modules,
             linker,
+            self_served: None,
             meter: Default::default(),
         }))
     }
@@ -97,6 +101,9 @@ impl Runtime {
         let mut runtime = Self::new(&[])?;
         let vm = Rc::get_mut(&mut runtime).ok_or("Runtime already shared")?;
         kit::extend(&vm.engine, &mut vm.modules)?;
+        if let [(name, _)] = project {
+            vm.self_served = Some(name.clone());
+        }
         if !project.is_empty() {
             use wasmi::{
                 FuncType,

@@ -315,7 +315,7 @@ export async function createLab(
 export function openPage({
   account, user, session, chain, mods, meter = new DataMeter(),
   publishCounts = () => {}, raw, localEvents, commit, block, send, log,
-  onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
+  tables, home = false, onPluginLoad = (_name) => {}, onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
 }) {
     let ended = false;
     const pql = createPql({
@@ -345,10 +345,14 @@ export function openPage({
       log,
       token: () => undefined,
       broker: async () => mods.get("supervisor"),
-      loadPlugin: async (name) =>
-        name === "supervisor" ? undefined : mods.get(name),
+      loadPlugin: async (name) => {
+        if (name === "supervisor") return;
+        const mod = mods.get(name);
+        if (mod) onPluginLoad(name);
+        return mod;
+      },
       pluginAgain: async () => ({ file: "same", block: block() }),
-      tables: createTableStore(user, memoryBackend()),
+      tables: tables ?? createTableStore(user, memoryBackend()),
       subscribed: memorySubscribed(),
       outsideStore: memoryOutside(),
       outside: async () => {
@@ -499,15 +503,20 @@ export function openPage({
         action,
         ...fields,
       });
-    route("open");
+    // With just Home open, no plugin is attached until the first explicit
+    // probe. A sibling can deliver rows before the app has ever run here.
+    if (!home) route("open");
     const active = {
+      sharedChanged(app, names, keys) {
+        return host.sharedChanged(app, names, keys);
+      },
       close() {
         if (ended) return;
         ended = true;
         onClose();
         meter.forgetAnswers();
         pending = null;
-        route("close");
+        if (key !== undefined) route("close");
         host.end();
         for (const r of requests.values()) r.reject(Error("Session ended"));
         requests.clear();
@@ -552,6 +561,7 @@ export function openPage({
         else if (m.type === "stop") route("live-stop", { id: m.id });
         else if (m.type === "call" && typeof m.method === "string") {
           try {
+            if (home && key === undefined) route("open");
             const packed = packBeside(m.args ?? {});
             route("call", {
               id: m.id,

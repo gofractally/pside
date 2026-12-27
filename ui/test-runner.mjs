@@ -296,12 +296,15 @@ export function testSession() {
         const multi = users.includes(path);
         const scenario = multi ? readScenario(script) : undefined;
         const actors = scenario?.users;
+        const devices = scenario?.devices;
+        const metadata = devices ? { devices, home: !!scenario.home } : {};
         log((multi ? "Multi-user · " : "Local chain · ") + path);
         if (discover) {
           result.suites.push({
             name: path,
             chain: true,
             actors,
+            ...metadata,
             ...(scenario?.frame ? { peerTest: true } : {}),
             checks: [{ name: "Run complete scenario", state: "ready" }],
           });
@@ -323,7 +326,7 @@ export function testSession() {
               const start = performance.now();
               const testUnits =
                 (inputs.length === 1 ||
-                  (scenario.services && inputs.length === 3)) &&
+                  (scenario.services && [2, 3].includes(inputs.length))) &&
                 inputs[0] === "client/client-plugin.wasm" &&
                 JSON.parse(decode(files.get("pside.json"))).format ===
                   "network-v1";
@@ -404,6 +407,7 @@ export function testSession() {
           ms,
           chain: true,
           actors,
+          ...metadata,
           ...(report.peer ? { peer: report.peer } : {}),
           checks: report.results.map((step, i) => ({
             name: i + 1 + " · " + clean(step.name),

@@ -3,15 +3,16 @@
 import { createRuntime } from "./chain-runtime.mjs";
 import { openPage } from "./live.mjs";
 import { bytes } from "./sdk/input.mjs";
-import { failure, fromHex, toHex } from "./sdk/live-host.mjs";
+import { failure, fromHex, toHex, memoryBackend } from "./sdk/live-host.mjs";
 import { isAccountName } from "./sdk/account-codec.mjs";
 import type { SourceFiles } from "./typecheck.mjs";
 
-import { readScenario, required, visibleTo } from "./user-scenario.mjs";
-import type { Step, WireEvent } from "./user-scenario.mjs";
+import { actorAccount, readScenario, required, visibleTo } from "./user-scenario.mjs";
+import type { DeviceStatus, Step, WireEvent } from "./user-scenario.mjs";
 
 type Start = {
   account: string;
+  actor: string;
   user: string;
   session: number;
   chain: string;
@@ -41,12 +42,13 @@ const encode = (s: string) => new TextEncoder().encode(s);
 const own = (v: unknown, k: string) => v !== null && typeof v === "object" && Object.hasOwn(v, k);
 // This function runs in a fresh dedicated worker, including its own JS globals.
 // Each client instantiates the broker and plugins with private memories.
-export function serveUser(port: MessagePort, frame?: MessagePort) {
+export function serveUser(port: MessagePort, frame?: MessagePort, device?: MessagePort) {
   required(!!frame, "Missing client frame");
   const ui = frame;
   let dispatch: (request: { id: number }) => void;
   const events = new Map<number, { name: string; value: unknown }>();
   let eventId = 0;
+  let shared: { tables: object; close(): void } | undefined;
   let page: ReturnType<typeof openPage>, sink: Sink | undefined;
   let seq = 0,
     block = 0,
@@ -128,7 +130,31 @@ export function serveUser(port: MessagePort, frame?: MessagePort) {
     );
     if (plugin) mods.set(account, await WebAssembly.compile(plugin.slice()));
     required(mods.has(account), "Missing project plugin for " + account);
+    if (device) {
+      const { createDeviceClient } = await import("./sdk/device-sync.mjs");
+      shared = await createDeviceClient({
+        app: account,
+        user: config.user,
+        device: config.actor,
+        port: device,
+        chain: config.chain,
+        backend: memoryBackend(),
+        async onChange(app, tables, keys) {
+          try {
+            await page?.sharedChanged(app, tables, keys);
+            port.postMessage({ op: "changed" });
+          } catch (error) {
+            port.postMessage({ op: "error", error: human(error) });
+          }
+        },
+      });
+    }
     page = openPage({
+      onPluginLoad: (name: string) => {
+        if (device && name === account) port.postMessage({ op: "pluginLoaded" });
+      },
+      tables: shared?.tables,
+      home: !!device,
       ...config,
       mods,
       block: () => block,
@@ -227,6 +253,7 @@ export function serveUser(port: MessagePort, frame?: MessagePort) {
         port.postMessage({ op: "received", block, counts });
       } else if (m.op === "close") {
         page?.close();
+        shared?.close();
         ui.close();
         port.close();
       }
@@ -236,7 +263,17 @@ export function serveUser(port: MessagePort, frame?: MessagePort) {
   };
 }
 
+function stepLabel(step: Step) {
+  if (step.reset) return "Clear observations";
+  if (step.presented) return "Authenticated dock.peer presence";
+  const actor = step.as + " · ";
+  if (step.status) return actor + "Home sync";
+  if (step.online !== undefined) return actor + (step.online ? "Reconnect" : "Disconnect");
+  if (step.introductions !== undefined) return actor + "inbound introductions";
+  return actor + (step.frame ?? step.call ?? step.event ?? step.deliveries + " deliveries");
+}
 function expected(value: unknown, fields: Step["expect"]) {
+  if (fields === null) return required(value === null, "Expected null");
   for (const [path, want] of Object.entries(fields ?? {})) {
     let got = value;
     for (const key of path.split(".")) {
@@ -284,7 +321,11 @@ export async function runUsers(
   };
   const tickets = s.app === "tickets";
   let hashes: string[] | undefined;
-  const names = tickets ? [s.app, s.app + "+1", "verify-tkt"] : [s.app, s.app + "+1"];
+  const names = tickets
+    ? [s.app, s.app + "+1", "verify-tkt"]
+    : s.services?.[s.app + "+1"]
+      ? [s.app, s.app + "+1"]
+      : [s.app];
   if (s.services) {
     const modules = names.map((name) => artifact(files, s.services![name]));
     run.stageServices(modules, s.app);
@@ -308,10 +349,14 @@ export async function runUsers(
   let notify = () => {},
     fatal = "",
     serial = 0;
-  const clients = s.users.map((user, i) => {
+  const clients = s.users.map((actor, i) => {
+    const user = actorAccount(s, actor);
     required(own(info.accounts, user), "Unknown test user " + user);
     return {
+      actor,
       user,
+      changes: 0,
+      pluginLoaded: false,
       session: i + 1,
       port: ports[i],
       opened: false,
@@ -325,8 +370,13 @@ export async function runUsers(
     };
   });
   const results: Check[] = [];
-  required(!!peerControl === !!s.frame, "Missing peer controls");
-  type PeerStats = { authenticated: number; presented: number; inbound: Record<string, number> };
+  required(!!peerControl === !!(s.frame || s.home), "Missing peer controls");
+  type PeerStats = {
+    status?: DeviceStatus;
+    authenticated: number;
+    presented: number;
+    inbound: Record<string, number>;
+  };
   let peerStats: PeerStats | undefined;
   const latestStats = () => peerStats;
   if (peerControl)
@@ -335,8 +385,11 @@ export async function runUsers(
       else peerStats = data.stats;
       notify();
     };
-  async function until(test: () => boolean, label: string) {
-    const deadline = performance.now() + (s.frame ? 30000 : 12000);
+  async function until(
+    test: () => boolean,
+    label: string,
+    deadline = performance.now() + (peerControl ? 30000 : 12000),
+  ) {
     while (!test() && !fatal) {
       const left = deadline - performance.now();
       required(
@@ -344,7 +397,7 @@ export async function runUsers(
         "Timed out waiting for " +
           label +
           " · " +
-          clients.map((c) => c.user + " @" + c.synced + " " + c.log).join(" / "),
+          clients.map((c) => c.actor + " @" + c.synced + " " + c.log).join(" / "),
       );
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, left);
@@ -381,6 +434,8 @@ export async function runUsers(
       port.onmessage = ({ data: m }) => {
         try {
           if (m.op === "opened") c.opened = true;
+          if (m.op === "changed") c.changes++;
+          if (m.op === "pluginLoaded") c.pluginLoaded = true;
           if (m.op === "error") throw Error(m.error);
           if (m.op === "log") c.log = String(m.line).slice(0, 250);
           if (m.op === "received") {
@@ -430,7 +485,7 @@ export async function runUsers(
           }
         } catch (e) {
           if (m.seq) port.postMessage({ op: "response", seq: m.seq, error: human(e) });
-          else fatal = user + " · " + human(e);
+          else fatal = c.actor + " · " + human(e);
         }
         notify();
       };
@@ -438,6 +493,7 @@ export async function runUsers(
         op: "init",
         config: {
           account: s.app,
+          actor: c.actor,
           user,
           session,
           chain: info.chainId,
@@ -459,28 +515,28 @@ export async function runUsers(
     };
     await sync();
     let baseline: Record<string, number> = {};
-    const observePeers = async (label: string, ready = false) => {
+    const observePeers = async (label: string, ready = false, device?: Step) => {
       peerStats = undefined;
-      peerControl!.postMessage({ ready });
+      peerControl!.postMessage({ ready, device });
       await until(() => !!latestStats(), label);
       return latestStats()!;
     };
     for (const step of s.steps) {
-      const label = step.reset
-        ? "Clear observations"
-        : step.presented
-          ? "Authenticated dock.peer presence"
-          : step.as +
-            " · " +
-            (step.frame ??
-              step.call ??
-              step.event ??
-              (step.introductions !== undefined
-                ? "inbound introductions"
-                : step.deliveries + " deliveries"));
+      const label = stepLabel(step);
       let name = label;
       try {
-        if (step.presented || step.introductions !== undefined) {
+        if (step.status || step.online !== undefined) {
+          const stats = await observePeers(label, false, step);
+          if (step.status) {
+            const client = clients.find((client) => client.actor === step.as)!;
+            expected({ ...stats.status, pluginLoaded: client.pluginLoaded }, step.status);
+            name +=
+              " · " +
+              Object.entries(step.status)
+                .map(([k, v]) => k + " = " + v)
+                .join(", ");
+          }
+        } else if (step.presented || step.introductions !== undefined) {
           const stats = await observePeers(label, step.presented);
           if (step.presented) {
             required(
@@ -503,34 +559,47 @@ export async function runUsers(
             c.deliveries.clear();
           }
         } else {
-          const c = clients.find((v) => v.user === step.as);
+          const c = clients.find((v) => v.actor === step.as);
           required(!!c, "Unknown actor " + step.as);
           if (step.call || step.frame) {
-            const id = ++serial,
-              before = head;
-            c.port.postMessage({
-              op: "page",
-              request: {
-                type: "call",
-                id,
-                frame: step.frame,
-                method: step.call,
-                args: step.args ?? {},
-              },
-            });
-            await until(() => c.replies.has(id), label);
-            const reply = c.replies.get(id)!;
-            c.replies.delete(id);
-            if (step.reject) {
-              required(
-                !!reply.error && reply.error.includes(step.reject),
-                "Expected refusal " + step.reject + ", got " + (reply.error ?? "success"),
-              );
-              required(head === before, "A refused call committed a transaction");
-              name += " refused";
-            } else {
-              if (reply.error) throw Error(reply.error);
-              expected(reply.value, step.expect);
+            const before = head,
+              deadline = performance.now() + 30000;
+            for (;;) {
+              const id = ++serial,
+                revision = c.changes;
+              c.port.postMessage({
+                op: "page",
+                request: {
+                  type: "call",
+                  id,
+                  frame: step.frame,
+                  method: step.call,
+                  args: step.args ?? {},
+                },
+              });
+              await until(() => c.replies.has(id), label, deadline);
+              const reply = c.replies.get(id)!;
+              c.replies.delete(id);
+              if (step.reject) {
+                required(
+                  !!reply.error && reply.error.includes(step.reject),
+                  "Expected refusal " + step.reject + ", got " + (reply.error ?? "success"),
+                );
+                required(head === before, "A refused call committed a transaction");
+                name += " refused";
+              } else {
+                if (reply.error) throw Error(reply.error);
+                try {
+                  expected(reply.value, step.expect);
+                } catch (error) {
+                  // A waiting probe is retried only after a real remote
+                  // change, never on a timer or after a chain mutation.
+                  if (!step.wait || head !== before) throw error;
+                  await until(() => c.changes > revision, label + " · " + human(error), deadline);
+                  continue;
+                }
+              }
+              break;
             }
             await sync();
             if (head > before) name += " · block " + head;
@@ -549,7 +618,8 @@ export async function runUsers(
             name += " × " + count;
           }
         }
-        if (step.expect)
+        if (step.expect === null) name += " · null";
+        else if (step.expect)
           name +=
             " · " +
             Object.entries(step.expect)

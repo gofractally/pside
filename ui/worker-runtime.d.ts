@@ -10,10 +10,23 @@ declare module "*/sdk/input.mjs" {
   export function bytes(name: string): Promise<Uint8Array<ArrayBuffer>>;
 }
 declare module "*/sdk/live-host.mjs" {
+  export function memoryBackend(): object;
   export function failure(category: string, message: string): string;
   export function toHex(data: Uint8Array): string;
   export function fromHex(hex: string): Uint8Array<ArrayBuffer>;
 }
 declare module "*/sdk/account-codec.mjs" {
   export function isAccountName(name: string): boolean;
+}
+
+declare module "*/sdk/device-sync.mjs" {
+  export function createDeviceClient(params: {
+    app: string;
+    user: string;
+    device: string;
+    port: MessagePort;
+    chain: string;
+    backend: object;
+    onChange(app: string, tables: string[], keys: ReadonlyMap<string, string[]>): void;
+  }): Promise<{ tables: object; close(): void }>;
 }

@@ -33,12 +33,14 @@ pub fn prepare(vm: &Rc<Runtime>, state: &mut Chain, app: Option<&str>) -> R<Vec<
     let mut setup = vec![create_account("psi", "auth-any")?];
     if let Some(app) = app {
         setup.push(create_account(app, "auth-delg")?);
-        setup.push(actions::pack(
-            Account::from_exact(app).map_err(err)?,
-            "accounts",
-            "newAccount",
-            &json!({"name":format!("{app}+1"),"authService":"auth-delg","mode":"requireNew"}),
-        )?);
+        if vm.self_served.as_deref() != Some(app) {
+            setup.push(actions::pack(
+                Account::from_exact(app).map_err(err)?,
+                "accounts",
+                "newAccount",
+                &json!({"name":format!("{app}+1"),"authService":"auth-delg","mode":"requireNew"}),
+            )?);
+        }
     } else {
         // The scripted funding suite sends a named HTTP request through
         // Transact. Only that isolated suite needs a local signer for HTTP.

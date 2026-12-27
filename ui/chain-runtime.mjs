@@ -69,11 +69,12 @@ export async function createRuntime(get = bytes, observer) {
   // slot has a separate size limit. Boot binds the staged bytes to their hashes.
   run.stageServices = (modules, account = "tickets") => {
     const tickets = account === "tickets";
-    if (!Array.isArray(modules) || modules.length !== (tickets ? 3 : 2))
+    const allowed = tickets ? [3] : [1, 2];
+    if (!Array.isArray(modules) || !allowed.includes(modules.length))
       throw Error(
         tickets
           ? "Expected the three Tickets service modules."
-          : "Expected both the application and query service modules.",
+          : "Expected an application service with an optional query service.",
       );
     for (const [slot, code] of modules.entries()) {
       if (!(code instanceof Uint8Array))

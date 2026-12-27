@@ -46,6 +46,7 @@ export interface WorkerRequest {
   compileUserPlugin?: boolean;
   withServices?: boolean;
   userFrame?: MessagePort;
+  userDevice?: MessagePort;
   peerControl?: MessagePort;
   userClient?: MessagePort;
   userPorts?: MessagePort[];
@@ -185,7 +186,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     if (e.data.userClient) {
       const { serveUser } = await import("./multi-user.mjs");
-      serveUser(e.data.userClient, e.data.userFrame);
+      serveUser(e.data.userClient, e.data.userFrame, e.data.userDevice);
       return;
     }
     if (e.data.userPorts) {

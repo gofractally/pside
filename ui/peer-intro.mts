@@ -2,6 +2,7 @@
 // provider is local to the test. Its sockets and account keys never reach a
 // frame. A private page binding witnesses the app and account just as Home
 // witnesses its own frames. A page can only name the destination.
+import type { DeviceStatus, Step } from "./user-scenario.mjs";
 import {
   DOCK_APP,
   MAX_BLOB,
@@ -23,8 +24,13 @@ import {
   type SocketLike,
 } from "./peer-home.mjs";
 
+type HomeLab = {
+  online(actor: string, value: boolean): Promise<void>;
+  status(actor: string): Omit<DeviceStatus, "pluginLoaded">;
+};
 type IntroOptions = {
   users: readonly string[];
+  devices?: Readonly<Record<string, string>>;
   app: string;
   schema: Uint8Array;
   contacts?: Readonly<Record<string, readonly string[]>>;
@@ -122,23 +128,29 @@ export function createIntroAuthority(directory: ReadonlyMap<string, CryptoKey>, 
   };
 }
 
-export async function createPeerIntro({ users, app, schema, contacts }: IntroOptions) {
+// XIntro authenticates accounts but assigns one ephemeral instance per socket.
+// Keep the immutable actor -> account binding on this side of the MessagePort.
+async function createProvider({
+  users,
+  app,
+  devices,
+}: Pick<IntroOptions, "users" | "app" | "devices">) {
   if (
     typeof app !== "string" ||
     !appNamePattern.test(app) ||
     !Array.isArray(users) ||
     !users.length ||
-    !users.every(isAccount) ||
+    !users.every((actor) =>
+      devices ? Object.hasOwn(devices, actor) && isAccount(devices[actor]) : isAccount(actor),
+    ) ||
     new Set(users).size !== users.length
   )
     throw Error("Invalid peer app or duplicate account");
-  const published = new Uint8Array(schema);
-  const declaration = schemaCodec.published(published);
-  if (declaration?.app !== app || !declaration.version)
-    throw Error("Missing or invalid " + app + " message-schema");
   const actors = [...users];
+  const accounts = new Map(actors.map((actor) => [actor, devices?.[actor] ?? actor]));
+  const usersHere = [...new Set(accounts.values())];
   const names = new Map<bigint, string>();
-  for (const name of [app, ...actors]) {
+  for (const name of [app, ...usersHere]) {
     const number = accountNumber(name);
     if (!number || (names.has(number) && names.get(number) !== name))
       throw Error("Ambiguous peer account");
@@ -147,7 +159,7 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
   const clients = new Map<string, CryptoKey>();
   const publicKeys = new Map<string, CryptoKey>();
   await Promise.all(
-    actors.map(async (user) => {
+    usersHere.map(async (user) => {
       const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
         "sign",
         "verify",
@@ -159,8 +171,7 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
   const authority = createIntroAuthority(publicKeys);
   publicKeys.clear();
   const appId = accountNumber(app);
-  let closed = false,
-    nextPage = 0;
+  let closed = false;
   const counters = {
     authenticated: 0,
     sent: 0,
@@ -184,14 +195,16 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
     socket: SocketLike;
   };
   // One Home per actor. Multiple pages in that Home share one connection.
-  const sockets = new Map<bigint, Endpoint>();
+  const sockets = new Map<string, Endpoint>();
   const online = () => [...sockets.values()].filter((s) => s.present).length;
-  function open(url: string): SocketLike {
+  function open(actor: string, url: string): SocketLike {
     const user = authority.redeem(url);
     const account = accountNumber(user);
-    if (closed || sockets.has(account)) throw Error("Peer connection already open");
+    if (user !== accounts.get(actor)) throw Error("Wrong peer account");
+    if (closed || sockets.has(actor)) throw Error("Peer connection already open");
     let instance = 0n;
-    while (!instance) instance = BigInt("0x" + hex(8));
+    while (!instance || [...sockets.values()].some((s) => s.instance === instance))
+      instance = BigInt("0x" + hex(8));
     const reply = (value: Partial<IntroFrame>) => {
       const data = IntroMessage.encodeChecked({
         hello: null,
@@ -201,7 +214,7 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
       });
       counters.wireBytesOut += data.length;
       queueMicrotask(() => {
-        if (sockets.get(account) === endpoint) socket.onmessage?.({ data });
+        if (sockets.get(actor) === endpoint) socket.onmessage?.({ data });
       });
     };
     const socket: SocketLike = {
@@ -211,13 +224,13 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
       onmessage: null,
       onerror: null,
       close() {
-        if (sockets.get(account) !== endpoint) return;
-        sockets.delete(account);
+        if (sockets.get(actor) !== endpoint) return;
+        sockets.delete(actor);
         socket.onclose?.({});
         changed();
       },
       send(raw) {
-        if (sockets.get(account) !== endpoint) throw Error("Peer session closed");
+        if (sockets.get(actor) !== endpoint) throw Error("Peer session closed");
         counters.wireBytesIn += raw.length;
         const answer = (id: number, status: Status) =>
           reply({ result: { id, status: STATUS.indexOf(status) } });
@@ -242,16 +255,20 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
         if (send) {
           if (send.data.length > MAX_BLOB) return answer(id, "too-large");
           if (!endpoint.present || send.app !== appId) return answer(id, "not-present");
-          const target = sockets.get(send.to);
-          const deliver = target && target !== endpoint && target.present;
-          if (send.instance != null && (!deliver || target.instance !== send.instance))
-            return answer(id, "no-instance");
+          const targets = [...sockets.values()].filter(
+            (other) =>
+              other !== endpoint &&
+              other.present &&
+              accountNumber(other.user) === send.to &&
+              (send.instance == null || other.instance === send.instance),
+          );
+          if (send.instance != null && !targets.length) return answer(id, "no-instance");
           if (send.kind === 0) {
             ++counters.sent;
-            const type = schemaCodec.header(send.data)?.type;
+            const type = app === "supervisor" ? undefined : schemaCodec.header(send.data)?.type;
             if (type) types.set(type, (types.get(type) ?? 0) + 1);
           }
-          if (deliver)
+          for (const target of targets)
             target.reply({
               delivery: {
                 from: account,
@@ -267,16 +284,104 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
       },
     };
     const endpoint: Endpoint = { user, instance, present: false, socket, reply };
-    sockets.set(account, endpoint);
+    sockets.set(actor, endpoint);
     ++counters.authenticated;
     reply({ hello: { account, instance } });
     return socket;
   }
 
+  type Options = Parameters<typeof introLink>[0];
+  return {
+    account(actor: string) {
+      const user = accounts.get(actor);
+      if (closed || !user) throw Error("Unknown peer device");
+      return user;
+    },
+    link(
+      actor: string,
+      delivery: Options["delivery"],
+      opened: Options["opened"],
+      provider?: string,
+    ) {
+      const user = this.account(actor);
+      return introLink({
+        as: user,
+        opened,
+        delivery,
+        later,
+        open: (url) => open(actor, url),
+        ticket: () => authority.ticket(user, clients.get(user)!, provider),
+        codec: async () => ({
+          pack: introCodec.pack,
+          unpack: (raw) => introCodec.unpack(raw, (id) => names.get(id) ?? ""),
+        }),
+      });
+    },
+    refused() {
+      ++counters.rejected;
+    },
+    delivered(actor: string) {
+      ++counters.delivered;
+      inbound.set(actor, (inbound.get(actor) ?? 0) + 1);
+    },
+    ready(timeoutMs = 10000) {
+      return new Promise<void>((resolve, reject) => {
+        const finish = (error?: Error) => {
+          clearTimeout(timeout);
+          waiters.delete(check);
+          if (error) reject(error);
+          else resolve();
+        };
+        const check = () => {
+          if (closed) finish(Error("Peer lab closed"));
+          else if (online() === actors.length) finish();
+        };
+        const timeout = setTimeout(
+          () =>
+            finish(
+              Error(
+                "Waiting for peer presence: " +
+                  actors.filter((name) => !sockets.get(name)?.present).join(", "),
+              ),
+            ),
+          timeoutMs,
+        );
+        waiters.add(check);
+        check();
+      });
+    },
+    stats: () => ({
+      ...counters,
+      active: sockets.size,
+      presented: online(),
+      types: Object.fromEntries(types),
+      inbound: Object.fromEntries(inbound),
+    }),
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const endpoint of sockets.values()) endpoint.socket.close();
+      clients.clear();
+      authority.close();
+      rates.clear();
+      changed();
+    },
+  };
+}
+
+export async function createPeerIntro({ users, devices, app, schema, contacts }: IntroOptions) {
+  const published = new Uint8Array(schema);
+  const declaration = schemaCodec.published(published);
+  if (declaration?.app !== app || !declaration.version)
+    throw Error("Missing or invalid " + app + " message-schema");
+  const endpoint = await createProvider({ users, devices, app });
+  let closed = false,
+    nextPage = 0;
   const pages = new Map<number, Sink>();
   const homes = new Map<string, ReturnType<typeof peerRouter>>();
-  for (const user of actors) {
-    const known = new Set(contacts && Object.hasOwn(contacts, user) ? contacts[user] : []);
+  for (const actor of users) {
+    const user = endpoint.account(actor);
+    const known = new Set(contacts && Object.hasOwn(contacts, actor) ? contacts[actor] : []);
     const router = peerRouter({
       who: () => (closed ? null : user),
       serves: (label) => label === app,
@@ -301,32 +406,19 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
         codec: async () => schemaCodec,
         fetch: async (label) => (label === app ? published : null),
       }),
-      link: (provider, delivery, opened) =>
-        introLink({
-          as: user,
-          opened,
-          delivery,
-          later,
-          open,
-          ticket: () => authority.ticket(user, clients.get(user)!, provider),
-          codec: async () => ({
-            pack: introCodec.pack,
-            unpack: (raw) => introCodec.unpack(raw, (id) => names.get(id) ?? ""),
-          }),
-        }),
+      link: (provider, delivery, opened) => endpoint.link(actor, delivery, opened, provider),
       tell(id, data) {
         const emit = pages.get(id);
         if (!emit || closed) return;
         const message = data as { type?: string; ok?: boolean };
-        if (message.type === "peer-reply" && message.ok === false) ++counters.rejected;
+        if (message.type === "peer-reply" && message.ok === false) endpoint.refused();
         if (message.type === "peer-message" || message.type === "peer-call-reply") {
-          ++counters.delivered;
-          inbound.set(user, (inbound.get(user) ?? 0) + 1);
+          endpoint.delivered(actor);
         }
         emit(data);
       },
     });
-    homes.set(user, router);
+    homes.set(actor, router);
   }
   return {
     bind(user: string, emit: Sink) {
@@ -341,50 +433,97 @@ export async function createPeerIntro({ users, app, schema, contacts }: IntroOpt
         },
       };
     },
-    ready(timeoutMs = 10000) {
-      return new Promise<void>((resolve, reject) => {
-        const finish = (error?: Error) => {
-          clearTimeout(timeout);
-          waiters.delete(check);
-          if (error) reject(error);
-          else resolve();
-        };
-        const check = () => {
-          if (closed) finish(Error("Peer lab closed"));
-          else if (online() === actors.length) finish();
-        };
-        const timeout = setTimeout(
-          () =>
-            finish(
-              Error(
-                "Waiting for peer presence: " +
-                  actors.filter((name) => !sockets.get(accountNumber(name))?.present).join(", "),
-              ),
-            ),
-          timeoutMs,
-        );
-        waiters.add(check);
-        check();
-      });
-    },
-    stats: () => ({
-      ...counters,
-      active: sockets.size,
-      presented: online(),
-      types: Object.fromEntries(types),
-      inbound: Object.fromEntries(inbound),
-    }),
+    stats: endpoint.stats,
+    ready: endpoint.ready,
     close() {
       if (closed) return;
       closed = true;
       pages.clear();
       for (const router of homes.values()) router.reset();
       homes.clear();
-      for (const endpoint of sockets.values()) endpoint.socket.close();
-      clients.clear();
-      authority.close();
-      rates.clear();
-      changed();
+      endpoint.close();
+    },
+  };
+}
+
+// Home-only tests get a narrower provider. The only address a device can
+// supply is the temporary socket id of a sibling. The app never holds a
+// connection, sees tickets, or chooses either account.
+export async function createDeviceIntro(devices: Readonly<Record<string, string>>) {
+  const app = "supervisor";
+  const provider = await createProvider({ users: Object.keys(devices), devices, app });
+  const connections = new Map<string, () => void>();
+  let closed = false;
+  return {
+    // Home status is progress, not a fixed sleep. The ledger separately
+    // checks pluginLoaded from the client's actual Wasm load boundary.
+    async inspect(lab: HomeLab, { as, online, status }: Step) {
+      if (!as) throw Error("Missing test device");
+      provider.account(as);
+      if (online !== undefined) await lab.online(as, online);
+      const deadline = performance.now() + 28000;
+      for (;;) {
+        if (closed) throw Error("Home lab closed");
+        const state = lab.status(as);
+        if (
+          Object.entries(status ?? {}).every(
+            ([field, value]) =>
+              field === "pluginLoaded" || state[field as keyof typeof state] === value,
+          )
+        )
+          return state;
+        if (performance.now() >= deadline)
+          throw Error("Timed out waiting for " + as + " · got " + JSON.stringify(state));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+    },
+    openIntro(actor: string, receive: (instance: string, data: Uint8Array) => void) {
+      const account = provider.account(actor);
+      if (connections.has(actor)) throw Error("Device already connected");
+      return new Promise<{
+        instance: string;
+        send(data: Uint8Array, to?: string): Promise<void>;
+        close(): void;
+      }>((resolve, reject) => {
+        const cancel = later(() => close(), 10000);
+        function close() {
+          if (connections.get(actor) !== close) return;
+          connections.delete(actor);
+          cancel();
+          link.close();
+          reject(Error("Device closed before introduction"));
+        }
+        const link = provider.link(
+          actor,
+          (msg) => {
+            if (msg.from !== account || msg.app !== app || msg.kind !== 0) return;
+            provider.delivered(actor);
+            receive(msg.instance, msg.data);
+          },
+          (instance) => {
+            cancel();
+            resolve({
+              instance,
+              close,
+              async send(data, to) {
+                const status = await link.send(account, app, 0, data, to);
+                if (status !== "accepted") {
+                  provider.refused();
+                  throw Error(status);
+                }
+              },
+            });
+          },
+        );
+        connections.set(actor, close);
+        link.labels([app]);
+      });
+    },
+    stats: provider.stats,
+    close() {
+      closed = true;
+      for (const disconnect of connections.values()) disconnect();
+      provider.close();
     },
   };
 }

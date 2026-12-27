@@ -10,7 +10,7 @@ These tests cover editor behavior, API annotations, Git operations and multi-use
 
 ### Multi-user tests
 
-[Run several clients on one disposable chain](docs/multi-user-tests.md) in the Tests panel or with `clpsi pside test`. Each user runs in a separate sandboxed browser frame with a private Supervisor and client plugins. [Test peer introductions and WebRTC](docs/multi-user-tests.md#browser-frames-and-peer-introductions) with disposable identities and your project’s published message schema. Test both a change the user should see and a private event the user must never receive.
+[Run several clients on one disposable chain](docs/multi-user-tests.md) in the Tests panel or with `clpsi pside test`. Each user runs in a separate sandboxed browser frame with a private Supervisor and client plugins. [Test peer introductions and WebRTC](docs/multi-user-tests.md#browser-frames-and-peer-introductions) with disposable identities and your project’s published message schema. Test both a change the user should see and a private event the user must never receive. [Test multiple devices on one account](docs/multi-user-tests.md#multiple-devices-and-home-sync) to verify that Supervisor synchronizes shared rows while the app is closed.
 
 ### Tutorial suites
 

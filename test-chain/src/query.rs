@@ -72,9 +72,14 @@ fn request(
         headers: vec![],
         body: body.unwrap_or_default(),
     };
+    let server = if vm.self_served.as_deref() == Some(service) {
+        service.to_owned()
+    } else {
+        format!("{service}+1")
+    };
     let action = ServerWrapper::pack_from_to(
         psibase::services::http_server::SERVICE,
-        Account::from_exact(&format!("{service}+1")).map_err(err)?,
+        Account::from_exact(&server).map_err(err)?,
     )
     .serveSys(req, None, user);
     let mut fork = state.clone();
@@ -90,7 +95,7 @@ fn request(
         .map_err(err)?
         .ok_or_else(|| "Missing RPC response".to_owned())?;
     let kind = match path {"/pql"=>"pql", "/pql-schema"=>"schema", _=>"graphql"};
-    vm.meter.borrow_mut().queries.push((format!("{service}+1 {kind}"),request_bytes,reply.body.len()));
+    vm.meter.borrow_mut().queries.push((format!("{server} {kind}"),request_bytes,reply.body.len()));
     Ok(reply)
 }
 

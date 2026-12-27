@@ -1,5 +1,5 @@
 import { assert, suite } from "./spec.mjs";
-import { readScenario, visibleTo } from "../ui/user-scenario.mts";
+import { actorAccount, readScenario, visibleTo } from "../ui/user-scenario.mts";
 import type { WireEvent } from "../ui/user-scenario.mts";
 const test = suite("Multi-user tests");
 const event: WireEvent = { kind: 0, service: "demo", bytes: "01", readers: ["alice", "bob"] };
@@ -42,7 +42,13 @@ test("a negative page event assertion needs a synchronization point", () => {
 });
 
 test("validates all service paths and refuses source or host files", () => {
-  assert.throws(() => run({ services: { demo: "server/demo.wasm" } }), /Expected services/);
+  const primary = { demo: "server/demo.wasm" };
+  assert.deepEqual(run({ services: primary }).services, primary);
+  assert.throws(() => run({ services: { "demo+1": "server/demo+1.wasm" } }), /Expected services/);
+  assert.throws(
+    () => run({ app: "tickets", services: { tickets: "server/tickets.wasm" } }),
+    /Expected services/,
+  );
   assert.throws(() => run({ plugin: "source/test.wasm" }), /build output/);
   assert.throws(() => run({ plugin: "../app.wasm" }), /build output/);
   const services = { demo: "server/demo.wasm", "demo+1": "server/demo+1.wasm" };
@@ -106,4 +112,74 @@ test("a browser adapter must be local TypeScript with an explicit contact policy
     { iceServers: ["stun:external.invalid"] },
   ])
     assert.throws(() => run({ frame: { ...frame, ...patch } }));
+});
+
+const deviceTest = {
+  users: ["mac", "phone", "carol"],
+  devices: { mac: "alice", phone: "alice", carol: "carol" },
+  home: true,
+  steps: [
+    { as: "mac", call: "add" },
+    { as: "phone", online: false },
+    { as: "phone", status: { online: false, peers: 0 } },
+    { as: "phone", online: true },
+    { as: "mac", status: { peers: 1, synced: true, pluginLoaded: true } },
+    { as: "phone", status: { peers: 1, synced: true, pluginLoaded: false } },
+    { as: "phone", call: "list", wait: true, expect: { length: 1 } },
+    { as: "carol", status: { peers: 0, received: 0 } },
+    { as: "carol", introductions: 0 },
+    { as: "carol", call: "lookup", expect: null },
+    { as: "phone", call: "lookup", expect: null, wait: true },
+  ],
+};
+
+test("different devices can share an identity but not a test actor", () => {
+  const s = run(deviceTest);
+  assert.deepEqual(s.steps, deviceTest.steps);
+  assert.deepEqual(
+    s.users.map((actor) => actorAccount(s, actor)),
+    ["alice", "alice", "carol"],
+  );
+  assert.throws(() => actorAccount(s, "alice"), /Unknown actor/);
+  assert.throws(
+    () => run({ ...deviceTest, steps: [{ as: "alice", call: "pay" }] }),
+    /Unknown actor/,
+  );
+  assert.throws(() => run({ ...deviceTest, devices: { mac: "alice" } }), /missing account/);
+  assert.throws(
+    () => run({ ...deviceTest, devices: { ...s.devices, tablet: "alice" } }),
+    /Unknown field/,
+  );
+  assert.throws(() => run({ ...deviceTest, devices: { ...s.devices, mac: 12 } }), /Invalid device/);
+});
+
+test("Home never accepts project scripts or arbitrary controls", () => {
+  assert.throws(() => run({ ...deviceTest, frame }), /project frame/);
+  assert.throws(() => run({ ...deviceTest, sync: "synced" }), /status step/);
+  assert.throws(() => run({ ...deviceTest, devices: undefined }), /devices/);
+  const as = "mac";
+  for (const step of [
+    { as, status: {} },
+    { as, status: { peers: -1 } },
+    { as, status: { online: 0 } },
+    { as, status: { pluginLoaded: 1 } },
+    { as, status: { sentTo: "bob" } },
+    { as, status: { peers: 0 }, online: true },
+    { as, online: "yes" },
+    { as, online: false, call: "delete" },
+    { as, call: "write", wait: true },
+    { as, call: "read", wait: 100, expect: { length: 2 } },
+    { as, call: "read", user: "bob" },
+  ])
+    assert.throws(() => run({ ...deviceTest, steps: [step] }));
+});
+
+test("device aliases also work in ordinary peer scenarios with account contacts", () => {
+  const f = { ...frame, contacts: { mac: ["carol"], phone: [], carol: ["alice"] } };
+  const options = { ...deviceTest, home: undefined, frame: f, steps: [{ presented: true }] };
+  assert.deepEqual(run(options).frame, f);
+  for (const contact of ["mac", "phone", "carol"])
+    assert.throws(() =>
+      run({ ...options, frame: { ...f, contacts: { ...f.contacts, carol: [contact] } } }),
+    );
 });

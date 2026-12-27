@@ -36,11 +36,11 @@ See `tests/balances.users.json` in Tokens for a second payment that includes Car
 
 ## Scenario fields
 
-* **app** selects the page and plugin account. **users** selects two to five distinct fixture identities from `alice`, `bob`, `carol`, `door` and `other`.
+* **app** selects the page and plugin account. **users** selects two to five distinct actors. By default each actor is a fixture account from `alice`, `bob`, `carol`, `door` and `other`. With **devices**, actors are device names and several may map to the same account.
 * **plugin** names a Wasm build output. The editor uses the current project build or builds it from source. For a network-v1 test that requests just the plugin, the test compiler uses unoptimized Rust libraries on both engines and optimizes the final plugin. This avoids a WebKit compiler trap. These test outputs stay in the test session. An existing workspace build exercises its actual release plugin. Omitting this field explicitly selects an SDK dependency plugin (Tokens or NFT). A missing requested output fails the test.
-* **services** maps the accounts of an app and its query service to build outputs, for example `{"demo":"server/demo.wasm","demo+1":"server/demo+1.wasm"}`. For Tickets include `verify-tkt` too. The chain checks their hashes on boot. The fixture reserves system services. Omit this field to use its pinned services, as the Tokens scenario does. The chain does not install arbitrary package graphs or create new test identities.
+* **services** maps the accounts of an app and its query service to build outputs, for example `{"demo":"server/demo.wasm","demo+1":"server/demo+1.wasm"}`. For a service that serves its own queries, specify just `{"demo":"server/demo.wasm"}`. The runner sends HTTP requests to the primary account and never installs a secondary account. For Tickets include `verify-tkt` too. The chain checks their hashes on boot. The fixture reserves system services. Omit this field to use its pinned services, as the Tokens scenario does. The chain does not install arbitrary package graphs or create new test identities.
 * **sync** names the plugin's page event carrying a numeric `block` after the plugin has finished processing that block. Emit it even for a block with no relevant changes. The runner waits for all clients at startup and after each call. A missed synchronization point fails with the per-client watermarks. A plugin without this convention can assert positive page events and delivery counts. Asserting zero page events needs the barrier so a slow client cannot pass a privacy test by accident.
-* A **call** runs a method on the named user's app page with its own arguments. **expect** compares scalar fields using dot paths, including numeric array indices such as `edges.0.node.amount`. Use **reject** with a substring to require an error and no committed block.
+* A **call** runs a method on the named user's app page with its own arguments. **expect** compares scalar fields using dot paths, including numeric array indices such as `edges.0.node.amount`. Use `"expect": null` to require an absent result. Use **reject** with a substring to require an error and no committed block.
 * **event** counts that named page notification. **expect** examines the last matching event. **deliveries** counts service UI event bodies at the client worker boundary, once per matching subscription. A head update alone adds zero. Both counts cover the period since startup or the latest **reset**.
 * **reset** clears all clients' observations. The clients, subscriptions, tables, block height and balances stay intact.
 
@@ -49,6 +49,55 @@ See `tests/balances.users.json` in Tokens for a second payment that includes Car
 A disposable ledger worker runs the service Wasms and the query endpoint. A distinct worker for each user owns its own Supervisor broker, client plugin instances, Wasm memory, table storage, session, subscriptions, timers and Home page channel. Each client has its own ledger port and a separate private port to its sandboxed browser frame. The frame has a unique opaque origin. A call crosses that frame and a page notification counts after the frame acknowledges it. The ledger binds that port to an identity before evaluating any request. It records the initial subscription watermark with the query result. After a successful commit it filters each body by audience, service and watermark before crossing the port. Each worker receives a head update even when its event list is empty. Failed submissions do not advance the head. Stop, timeout and completion tear down the workers, frames and peer sessions.
 
 The controller sees all assertions. Use only test data. The default page forwards calls through the real Home carrier. A project can also provide a frame adapter to run its own page code.
+
+## Multiple devices and Home sync
+
+Use **devices** to bind each test actor to an account. This works for ordinary ledger and frame tests too. For example, two Alice devices should independently receive her private transfer event. Their local tables, page notifications and plugin instances stay separate. In the contact map of a frame test use actor names as keys and actual account names as contacts.
+
+Use **home** to run Supervisor device sync. The following example runs from the Contacts project. It disconnects the phone, adds a contact from the Mac and checks that the phone finishes its first sync before its first plugin load. The last three checks distinguish a bystander who received nothing from a plugin that hid an incoming record.
+
+```json
+{
+  "app": "contacts",
+  "plugin": "client/client-plugin.wasm",
+  "services": {"contacts": "server/contacts.wasm"},
+  "users": ["mac", "phone", "carol"],
+  "devices": {"mac": "alice", "phone": "alice", "carol": "carol"},
+  "home": true,
+  "steps": [
+    {"as": "phone", "online": false},
+    {"as": "phone", "status": {"online": false, "peers": 0}},
+    {"as": "mac", "call": "add",
+     "args": {"account": "bob", "nickname": "Bob", "note": "Private note"}, "expect": {"problem": ""}},
+    {"as": "phone", "online": true},
+    {"as": "phone", "status": {"peers": 1, "synced": true, "pluginLoaded": false}},
+    {"as": "phone", "call": "contact", "args": {"account": "bob"},
+     "expect": {"nickname": "Bob", "note": "Private note"}},
+    {"as": "carol", "status": {"online": true, "peers": 0, "received": 0}},
+    {"as": "carol", "introductions": 0},
+    {"as": "carol", "call": "contact", "args": {"account": "bob"}, "expect": null}
+  ]
+}
+```
+
+Run the complete test from the Contacts checkout with either browser. In the editor, choose **Tests**, **Discover**, then `tests/devices.users.json`. The full scenario also checks an edit on an already loaded plugin, a deletion, offline reads and reconnect.
+
+```sh
+clpsi pside test . --suite tests/devices.users.json --browser chromium
+clpsi pside test . --suite tests/devices.users.json --browser webkit
+```
+
+* **online** toggles the device introduction and WebRTC connections. The isolated store and any running plugin survive the disconnect. The shared test ledger stays available.
+* **status** waits up to 28 seconds for the requested connection fields. **online** means a signed introduction session is open. **peers** counts open data channels. **synced** requires at least one peer and every connected peer to have finished sync. **sent** and **received** count data channel messages for the lifetime of that device. **pluginLoaded** checks whether Supervisor has requested the project's plugin Wasm by this point. The runner checks that flag separately from network progress.
+* **introductions** counts authenticated signaling deliveries since the last reset. Check bystander isolation after the other devices finish exchanging data.
+* On a read-only **call**, set `"wait": true` with **expect** to repeat an unmet assertion when a remote update arrives, for up to 30 seconds. The runner waits for the change notification before retrying. Never use it on operations with side effects. A rejected call or committed block prevents retries.
+* Home mode loads a trusted frame per device and no project page script. The first explicit call starts the app's plugin through the Home carrier. Use a status step instead of **sync**, which would wait for a plugin event on every device at startup. A project cannot provide its own **frame** or add tables to the Supervisor sharing policy in this mode.
+
+The SDK runs Supervisor's shared-table policy, row validation, peer synchronization and WebRTC transport. The test supplies a separate memory backend per device and a disposable proof key per account. Its provider authenticates each socket independently and routes a broadcast to the account's other instances. Targeting a stale socket fails. A different account cannot target a sibling even if it knows the socket ID. The test controller hosts the peer connections and sees the test data. This exercises the synchronization protocol without a live Vault, real user keys, persistent browser profiles, a rendered Home menu or external signaling infrastructure.
+
+### SDK requirements
+
+Use a matching SDK and project checkout for multi-device tests. The trusted SDK supplies `sdk/device-sync.mjs` from the platform's `packages/user/Supervisor/ui/test/device-lab.ts`, `sdk/live-host.mjs` with `ClientHost.sharedChanged`, and `sdk/test-chain.wasm` built from this project's `test-chain` with the `live` feature. The host accepts raw SDK inputs and Brotli-compressed site assets. Regenerate compressed copies and the SDK bootstrap manifest together when preparing a release. Keep executable dependencies out of test projects.
 
 ## Browser frames and peer introductions
 
