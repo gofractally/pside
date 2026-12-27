@@ -427,7 +427,7 @@ test("packed clients and Home-only permissions are explicit fixture choices", ()
   const background = { enabled: ["bob"], contacts: frame.contacts };
   const steps = [
     {as:"bob", shown:false},
-    {as:"bob", background:{retained:1, mentions:1}},
+    {as:"bob", background:{retained:1, mentions:3, mentionNotices:1, mentionAlerts:1, activeNotices:1, noticeCount:3}},
     {as:"bob", backgroundAllowed:false},
     {as:"bob", background:{retained:0}},
   ];
@@ -436,5 +436,6 @@ test("packed clients and Home-only permissions are explicit fixture choices", ()
   assert.throws(() => run({...setup,transport:"auto"}),/transport/);
   assert.throws(() => run({steps}),/Supervisor/);
   assert.throws(() => run({...setup,steps:[{as:"bob", shown:false,backgroundAllowed:true}]}),/Unknown field/);
-  assert.throws(() => run({...setup,steps:[{as:"bob", background:{mentions:-1}}]}),/background/);
+  for (const key of ["mentions","mentionNotices","mentionAlerts","activeNotices","noticeCount"])
+    assert.throws(() => run({...setup,steps:[{as:"bob", background:{[key]:-1}}]}),/background/);
 });

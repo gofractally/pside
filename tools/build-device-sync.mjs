@@ -64,6 +64,7 @@ const result = await esbuild.build({
             name !== entry &&
             name !== "packages/user/Home/ui/src/peer-schema-codec.ts" &&
             name !== "packages/user/Home/ui/src/peer-privacy.ts" &&
+            name !== "packages/user/Home/ui/src/mention-groups.ts" &&
             name !== "packages/shared-ui/lib/account-form.ts" &&
             !(name.startsWith(root + "src/host/") && name.endsWith(".ts"))
           )

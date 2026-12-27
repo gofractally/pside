@@ -23,6 +23,10 @@ export type Step = {
       | "bytes"
       | "events"
       | "mentions"
+      | "mentionNotices"
+      | "mentionAlerts"
+      | "activeNotices"
+      | "noticeCount"
       | "retained"
       | "rings"
       | "invites"
@@ -417,6 +421,10 @@ export function readScenario(script: string): Scenario {
           "bytes",
           "events",
           "mentions",
+          "mentionNotices",
+          "mentionAlerts",
+          "activeNotices",
+          "noticeCount",
           "retained",
           "rings",
           "invites",

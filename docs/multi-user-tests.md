@@ -296,10 +296,12 @@ For a frame using Supervisor, specify `frame.supervisor` and an explicit `backgr
   {"as":"bob","frame":"follow"},
   {"as":"bob","shown":false},
   {"as":"alice","frame":"mention"},
-  {"as":"bob","background":{"retained":1,"mentions":1}},
+  {"as":"bob","background":{"retained":1,"mentions":1,"mentionNotices":1,"mentionAlerts":1,"activeNotices":1,"noticeCount":1}},
   {"as":"bob","backgroundAllowed":false},
-  {"as":"bob","background":{"retained":0}}
+  {"as":"bob","background":{"retained":0,"activeNotices":0,"noticeCount":0}}
 ]
 ```
+
+Each actor has a private simulated notification sink. Home groups mentions by app and opaque conversation ID. `mentions` counts accepted mentions, `mentionNotices` counts new notice identities and `mentionAlerts` counts non-silent presentations. These totals survive a read. `activeNotices` counts the notices still open and `noticeCount` sums the unread counts they show. Wait for the first presentation before sending a second burst to verify a quiet update to the same notice.
 
 The frame receives `dock.visible()` and `dock.onVisibility(callback)`. The app supplies the named frame actions. Use an acknowledged delivery before a negative counter assertion. Hidden frames stay alive in the test for observation. The counters use the device's contact, mute and block settings. Home's separate browser tests cover the real prompt, durable grants, frame creation, teardown and revocation. Neither test requires OS notification permissions or injects account keys into another actor's page.
