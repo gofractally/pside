@@ -265,6 +265,42 @@ export async function compileTests(project, options = {}, log = () => {}) {
   };
 }
 
+// Use only the installed compiler's content-addressed extensions. The app
+// selects a manifest digest, never a filename or a URL. Check every object
+// before placing it in the private compiler filesystem.
+async function testExtensions(graph, packages, bytes) {
+  const { sha256 } = await import("./interface-compat.mjs");
+  const extra = new Map();
+  const known = new Map(graph.files.map((f) => [f.path, f.sha256]));
+  for (const [id, hash] of Object.entries(packages)) {
+    if (!/^[a-z][a-z0-9-]{0,30}$/.test(id) || !/^[a-f0-9]{64}$/.test(hash))
+      throw Error("Invalid SDK extension lock.");
+    const root = "extensions/" + id + "/";
+    const data = await bytes(root + "manifest.json");
+    if ((await sha256(data)) !== hash)
+      throw Error("Install the pinned " + id + " SDK extension.");
+    const { files, expose } = JSON.parse(decode(data));
+    for (const [name, digest] of Object.entries(files)) {
+      if (!/^(?:lib\w+-[a-f0-9]{16}\.rlib|\w+-[a-f0-9]{16}\.wasm)$/.test(name) ||
+          !/^[a-f0-9]{64}$/.test(digest))
+        throw Error("Invalid SDK library.");
+      const path = "/deps/" + name;
+      if (known.has(path) && known.get(path) !== digest)
+        throw Error("Conflicting SDK library " + name);
+      if (!known.has(path)) {
+        const contents = await bytes(root + digest);
+        if ((await sha256(contents)) !== digest)
+          throw Error("Changed SDK library " + name);
+        known.set(path, digest);
+        extra.set(path, contents);
+      }
+      if (expose.includes(name) && !graph.files.some((f) => f.path === path))
+        graph.files.push({ path, sha256: digest });
+    }
+  }
+  return extra;
+}
+
 // Compile the client and optional chain services from the same checkout.
 // Skip CLI, web assets and unrequested services. Check the full SDK and unit plan first.
 // Use the release compiler's graph and linker. No test alias is substituted.
@@ -274,10 +310,17 @@ export async function compileUserPlugin(files, log, withServices = false) {
   const { lockedDriver, cargoTools } = await import("./cargo-driver.mjs");
   const { bytes } = await import("./sdk/input.mjs");
   const { compileUnits, unitPlan } =
-    profile(files) === "system"
+    ["system", "extended"].includes(profile(files))
       ? await import("./network/system-units.mjs")
       : await import("./network/units.mjs");
   const graph = JSON.parse(decode(await bytes("cargo/manifest.json")));
+  const manifest = JSON.parse(get(files, "pside.json"));
+  const base = { ...graph, files: [...graph.files] };
+  const libraries = await testExtensions(
+    graph,
+    profile(files) === "extended" ? manifest.network.extensions : {},
+    bytes,
+  );
   const plan = unitPlan(files, graph);
   const plugin = plan.find((u) => u.role === "plugin");
   if (!plugin) throw Error("The project needs a client plugin.");
@@ -291,12 +334,13 @@ export async function compileUserPlugin(files, log, withServices = false) {
   const driver = await lockedDriver({
     project: files,
     projectRoot: "/work/application",
-    graph,
+    graph: base,
     units: new Map(),
     tools: await cargoTools(),
     log,
     debugCrates,
   });
+  for (const [path, library] of libraries) driver.fs.writeFile(path, library);
   // Rust #[path] may reuse a module from an earlier service or query unit.
   // Mount the same validated source files the release build made visible.
   for (const unit of plan) {
@@ -317,7 +361,6 @@ export async function compileUserPlugin(files, log, withServices = false) {
       if (dep.startsWith("@")) required.add(dep.slice(1));
   }
   const project = new Map(files);
-  const manifest = JSON.parse(get(files, "pside.json"));
   manifest.units = manifest.units.filter((u) => required.has(u.name));
   project.set("pside.json", encode(JSON.stringify(manifest)));
   // A fresh LLVM module per crate avoids cross-crate Wasm traps on WebKit.

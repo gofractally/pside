@@ -26,7 +26,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const net = join(root, "ui/network");
 const worker = join(root, "offline-worker.js");
 const read = async (name) => readFile(join(net, safePath(name)));
-for (const profile of ["units", "network", "system"]) {
+for (const profile of ["units", "network", "system", "extended"]) {
   const lock = JSON.parse(await read("sdk/" + profile + ".lock"));
   const inputs = new Map();
   for (const name of JSON.parse(await read("sdk/" + profile + "-inputs.json"))) {

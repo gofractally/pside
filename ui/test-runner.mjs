@@ -328,8 +328,9 @@ export function testSession() {
                 (inputs.length === 1 ||
                   (scenario.services && [2, 3].includes(inputs.length))) &&
                 inputs[0] === "client/client-plugin.wasm" &&
-                JSON.parse(decode(files.get("pside.json"))).format ===
-                  "network-v1";
+                ["network-v1", "units-v1"].includes(
+                  JSON.parse(decode(files.get("pside.json"))).format,
+                );
               const built = await compile(
                 files,
                 undefined,
