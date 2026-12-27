@@ -50,6 +50,7 @@ export type Scenario = {
     entry: string;
     schema: string;
     contacts: Record<string, string[]>;
+    audio?: string[];
   };
   sync?: string;
   plugin?: string;
@@ -186,7 +187,14 @@ export function readScenario(script: string): Scenario {
   }
   if (s.frame !== undefined) {
     const f = s.frame;
-    fields(f, ["entry", "schema", "contacts"], "frame");
+    fields(f, ["entry", "schema", "contacts", "audio"], "frame");
+    if (f.audio !== undefined)
+      required(
+        Array.isArray(f.audio) && f.audio.length > 0 &&
+          f.audio.every((actor) => s.users.includes(actor)) &&
+          new Set(f.audio).size === f.audio.length,
+        "Audio needs a list of distinct test users",
+      );
     required(
       text(f.entry) && /^tests?\/(?:[\w-]+\/)*[\w.-]+\.tsx?$/.test(f.entry),
       "Expected a TypeScript frame entry in tests/",

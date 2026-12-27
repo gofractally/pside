@@ -119,6 +119,7 @@ export function runChain(script, signal, users) {
             ui.port1,
             scenario.frame ? intro : undefined,
             scenario.frame ? users.src : undefined,
+            scenario.frame?.audio?.includes(user),
           ),
         );
         const transfer = [port2, ui.port2];

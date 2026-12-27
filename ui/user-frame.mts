@@ -8,7 +8,23 @@ function bootstrap(dockFor?: typeof createPeerDock) {
   function connect(event: MessageEvent) {
     if (event.source !== parent || event.data?.type !== "test-page" || !event.ports[0]) return;
     removeEventListener("message", connect);
-    const [ui, routes] = event.ports;
+    const [ui, routes, audio] = event.ports;
+    // WebKit needs a gesture inside this opaque document. Only the trusted
+    // bootstrap is present until that gesture. No microphone is requested.
+    const activated = !audio ? undefined : new Promise<void>((resolve) => {
+      const button = document.createElement("button");
+      button.id = "pside-start-test-audio";
+      button.textContent = "Start test audio for " + event.data.actor;
+      button.style.cssText = "width:100%;height:44px;font:600 15px system-ui;cursor:pointer";
+      button.onclick = (e) => {
+        if (!e.isTrusted) return;
+        button.remove();
+        audio.postMessage("started");
+        audio.close();
+        resolve();
+      };
+      document.body.append(button);
+    });
     const send = ui.postMessage.bind(ui);
     const describe = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 600);
     const fail = (e: unknown) => send({ op: "error", error: describe(e) });
@@ -44,6 +60,7 @@ function bootstrap(dockFor?: typeof createPeerDock) {
           if (src) {
             if (!dockFor || !routes || typeof RTCPeerConnection === "undefined")
               throw Error("This test requires WebRTC in a sandboxed browser frame");
+            if (activated) await activated;
             const dock = { peer: dockFor(routes) };
             await import(src);
             const init = (globalThis as typeof globalThis & { __psideFrame?: Start }).__psideFrame;
@@ -88,9 +105,10 @@ function source(code: string) {
   return "data:text/javascript;base64," + btoa(value);
 }
 
-export function mountUser(user: string, ui: MessagePort, intro?: Intro, src?: string) {
+export function mountUser(user: string, ui: MessagePort, intro?: Intro, src?: string, audio = false) {
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("allow", "microphone 'none'; camera 'none'; display-capture 'none'");
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
   frame.title = "Test client · " + user;
@@ -119,15 +137,39 @@ export function mountUser(user: string, ui: MessagePort, intro?: Intro, src?: st
     };
     ports.push(port2);
   }
+  let cleanupAudio: (() => void) | undefined;
+  if (audio && intro && src) {
+    const { port1, port2 } = new MessageChannel();
+    const hidden = frame.style.cssText;
+    frame.dataset.psideTestAudio = "start";
+    frame.removeAttribute("aria-hidden");
+    frame.tabIndex = 0;
+    frame.style.cssText =
+      "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483647;width:min(360px,95vw);height:60px;border:0;background:white;border-radius:10px;box-shadow:0 2px 14px #0004";
+    const slot = document.querySelectorAll("iframe[data-pside-test-audio]").length;
+    frame.style.top = 16 + slot * 68 + "px";
+    cleanupAudio = () => port1.close();
+    port1.onmessage = () => {
+      delete frame.dataset.psideTestAudio;
+      frame.style.cssText = hidden;
+      frame.setAttribute("aria-hidden", "true");
+      frame.tabIndex = -1;
+      port1.close();
+    };
+    ports.push(port2);
+  }
   // An opaque srcdoc requires '*'. The transfer targets this WindowProxy
   // exactly once, before any project code is present. No global replies.
   frame.onload = () => {
     frame.onload = null;
-    frame.contentWindow?.postMessage({ type: "test-page", src }, "*", ports);
+    frame.contentWindow?.postMessage({ type: "test-page", actor: user, src }, "*", ports);
   };
-  document.body.append(frame);
+  // Keep gesture controls out of the inert background of the Tests dialog.
+  const host = audio && document.querySelector("dialog:modal");
+  (host || document.body).append(frame);
   return () => {
     frame.onload = null;
+    cleanupAudio?.();
     disconnect();
     for (const port of ports) port.close();
     frame.remove();
