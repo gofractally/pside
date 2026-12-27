@@ -99,6 +99,14 @@ The SDK runs Supervisor's shared-table policy, row validation, peer synchronizat
 
 Use a matching SDK and project checkout for multi-device tests. The trusted SDK supplies `sdk/device-sync.mjs` from the platform's `packages/user/Supervisor/ui/test/device-lab.ts`, `sdk/live-host.mjs` with `ClientHost.sharedChanged`, and `sdk/test-chain.wasm` built from this project's `test-chain` with the `live` feature. The host accepts raw SDK inputs and Brotli-compressed site assets. Regenerate compressed copies and the SDK bootstrap manifest together when preparing a release. Keep executable dependencies out of test projects.
 
+Regenerate the trusted module from the PsiDE checkout using Node and esbuild 0.24.2. The generator reads Supervisor sources directly from the platform checkout and compares each compiled input to the selected Git commit. It leaves the account codec and PSSZ implementations as relative imports of the installed SDK. The module belongs directly under `sdk/`.
+
+```sh
+node tools/build-device-sync.mjs /path/to/psibase /path/to/ide/sdk/device-sync.mjs
+```
+
+For a development SDK with uncommitted Supervisor changes, place `--development` before the two paths. This marks the generated module as a development build. After committing the platform changes, rebuild without the flag and run the Contacts scenario in both engines. Repeated builds with the same inputs and tool version should produce identical bytes.
+
 ## Browser frames and peer introductions
 
 Add a `frame` object to a multi-user scenario. The Chat project uses the following settings.
