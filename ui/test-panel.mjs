@@ -214,7 +214,8 @@ export function attachTests({
         play.setAttribute("aria-label", "Run suite " + s.name);
         const label = el(
           "span",
-          s.chain ? s.name + " · Bundled service Wasm" : s.name,
+          s.actors ? s.name + " · " + s.actors.join(" / ") :
+            s.chain ? s.name + " · Bundled service Wasm" : s.name,
           "tc-suite",
         );
         title.append(

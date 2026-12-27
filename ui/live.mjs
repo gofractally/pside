@@ -1,3 +1,4 @@
+import { visibleTo } from "./user-scenario.mjs";
 import { DataMeter } from "./efficiency.mjs";
 // The entire local authority is one worker. No connection, persistent tables,
 // vault or signed network transaction is shared with the surrounding IDE.
@@ -191,12 +192,6 @@ export async function createLab(
       send({ type: "rpc", service, path, block: r.block });
       return { body: fromHex(r.body), block: r.block };
     };
-    const pql = createPql({
-      schema: async (app) => raw(app, "/pql-schema").body,
-      post: async (app, type, body) => raw(app, door(type), body),
-    });
-    const read = (app, type, body, min) =>
-      pql.post(app, type, body, false, min);
     const subscriptions = new Map();
     let sink;
     // Keep initial answer, service events and the following head ordered
@@ -210,7 +205,7 @@ export async function createLab(
         queueMicrotask(() => {
           if (!ended) {
             on.state({ status: "live", reason: "" });
-            on.head(block);
+            on.head(block, info.clock);
           }
         });
       };
@@ -243,23 +238,8 @@ export async function createLab(
         },
       };
     }
-    async function submit({
-      actions,
-      evidence = [],
-      origin,
-      channel,
-      confirm,
-      background,
-    }) {
+    async function submit({ actions, evidence = [] }) {
       assertOpen();
-      if (
-        origin !== account ||
-        channel !== page ||
-        !user ||
-        background ||
-        confirm
-      )
-        throw Error("Only direct test app transactions are enabled.");
       try {
         const r = rpc({
           op: "submit",
@@ -278,7 +258,7 @@ export async function createLab(
         block = r.block;
         const events = r.events.filter(
           (e) =>
-            e.kind === 0 && (e.readers == null || e.readers.includes(user)),
+            visibleTo(e, user, e.service),
         );
         const methods = actions.map((a) => a.service + "." + a.method);
         // A diagnostic read failing after commit cannot undo the transaction.
@@ -304,10 +284,10 @@ export async function createLab(
             .map((e) => fromHex(e.bytes));
           if (bodies.length) {
             for (const body of bodies) meter.delivery(body);
-            sink.events(id, block, bodies);
+            sink.events(id, block, r.clock, bodies);
           }
         }
-        sink?.head(block);
+        sink?.head(block, r.clock);
         publishCounts();
         return { id: r.id, block, floor: block };
       } catch (e) {
@@ -315,10 +295,50 @@ export async function createLab(
         throw Error(failure("chain", human(e)));
       }
     }
+    active = openPage({
+      account, user, session, chain: info.chainId, mods, meter, publishCounts,
+      raw, localEvents, commit: submit, block: () => block, send, log,
+      onClose: () => { ended = true; },
+      verifiers: tickets && lock.tickets.services.includes("verify-tkt") ? ["verify-tkt"] : [],
+    });
+  }
+  return {
+    start,
+    snapshot,
+    handle: (m) => active?.handle(m),
+    close: () => active?.close(),
+  };
+}
+
+// One instantiation per page. Interactive preview and multi-user tests use
+// exactly the same broker, carrier, local tables and transaction restrictions.
+export function openPage({
+  account, user, session, chain, mods, meter = new DataMeter(),
+  publishCounts = () => {}, raw, localEvents, commit, block, send, log,
+  onClose = () => {}, verifiers, onEvent = (_name, _data, _block) => {},
+}) {
+    let ended = false;
+    const pql = createPql({
+      schema: async (app) => (await raw(app, "/pql-schema")).body,
+      post: async (app, type, body) => raw(app, door(type), body),
+    });
+    const read = (app, type, body, min) =>
+      pql.post(app, type, body, false, min);
+    async function submit({origin, channel, confirm, background, ...request}) {
+      if (
+        origin !== account ||
+        channel !== page ||
+        !user ||
+        background ||
+        confirm
+      )
+        throw Error("Only direct test app transactions are enabled.");
+      return commit(request);
+    }
     const host = new ClientHost({
       user,
       session,
-      chain: info.chainId,
+      chain,
       now: Date.now,
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (t) => clearTimeout(t),
@@ -327,7 +347,7 @@ export async function createLab(
       broker: async () => mods.get("supervisor"),
       loadPlugin: async (name) =>
         name === "supervisor" ? undefined : mods.get(name),
-      pluginAgain: async () => ({ file: "same", block }),
+      pluginAgain: async () => ({ file: "same", block: block() }),
       tables: createTableStore(user, memoryBackend()),
       subscribed: memorySubscribed(),
       outsideStore: memoryOutside(),
@@ -339,15 +359,9 @@ export async function createLab(
       stamped: read,
       pql,
       submit,
-      headStamp: async () => block,
+      headStamp: async () => block(),
       localEvents,
-      // Only the verifier installed alongside Tickets in this pinned kit.
-      localVerifiers: async (app) =>
-        tickets &&
-        app === account &&
-        lock.tickets.services.includes("verify-tkt")
-          ? ["verify-tkt"]
-          : [],
+      localVerifiers: async (app) => app === account ? verifiers : [],
     });
     let ask = 0;
     const requests = new Map(),
@@ -443,7 +457,9 @@ export async function createLab(
       present,
       tell(_page, { payload: p }) {
         if (p.kind === "state") send({ type: "state", state: p.state });
-        else if (p.kind === "reply") {
+        else if (p.kind === "event") {
+          onEvent?.(p.name, JSON.parse(p.json), p.block);
+        } else if (p.kind === "reply") {
           if (p.ok)
             send({
               type: "reply",
@@ -484,10 +500,11 @@ export async function createLab(
         ...fields,
       });
     route("open");
-    active = {
+    const active = {
       close() {
         if (ended) return;
         ended = true;
+        onClose();
         meter.forgetAnswers();
         pending = null;
         route("close");
@@ -525,7 +542,7 @@ export async function createLab(
         // client plugin's own pql method. UI transports never forward this type.
         if (m.type === "ledger-query" && m.query instanceof Uint8Array) {
           try {
-            const { body: value } = raw(account, "/pql", m.query);
+            const { body: value } = await raw(account, "/pql", m.query);
             send({ type: "reply", id: m.id, value });
           } catch (e) {
             send({ type: "reply", id: m.id, error: human(e) });
@@ -548,11 +565,5 @@ export async function createLab(
         }
       },
     };
-  }
-  return {
-    start,
-    snapshot,
-    handle: (m) => active?.handle(m),
-    close: () => active?.close(),
-  };
+    return active;
 }

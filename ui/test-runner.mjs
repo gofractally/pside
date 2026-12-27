@@ -1,4 +1,5 @@
 import { buildThreads } from "./build-jobs.mjs";
+import { readScenario } from "./user-scenario.mjs";
 import { runChain } from "./chain.mjs";
 import { fingerprint } from "./files.mjs";
 const decode = (bytes) => new TextDecoder().decode(bytes);
@@ -14,12 +15,19 @@ export const chainPaths = (files) =>
   [...files.keys()]
     .filter((p) => /^tests?\/(?:[\w-]+\.)?chain\.json$/.test(p))
     .sort();
+export const userPaths = (files) =>
+  [...files.keys()]
+    .filter((p) => /^tests?\/(?:[\w-]+\.)?users\.json$/.test(p))
+    .sort();
 export const previewPath = (files) =>
   [...files.keys()].find((p) => /^tests?\/(?:home|ui)\.json$/.test(p));
 export const hasTests = (files) =>
-  files.has("tests/pside.json") || !!chainPaths(files).length;
+  files.has("tests/pside.json") ||
+  !!chainPaths(files).length ||
+  !!userPaths(files).length;
 
-function compile(files, options, signal, log) {
+function compile(files, options, signal, log, mode = "browser") {
+  const project = mode !== "browser";
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const worker =
@@ -33,9 +41,10 @@ function compile(files, options, signal, log) {
       else resolve(result);
     };
     const cancel = () => end(signal.reason);
+    const seconds = project ? 780 : 180;
     const timeout = setTimeout(
-      () => end(Error("Test compilation exceeded 180 seconds.")),
-      180000,
+      () => end(Error("Test compilation exceeded " + seconds + " seconds.")),
+      seconds * 1000,
     );
     signal.addEventListener("abort", cancel, { once: true });
     worker.onerror = (event) =>
@@ -45,7 +54,12 @@ function compile(files, options, signal, log) {
       if (data.error) end(Error(data.error));
       else if (data.result) end(null, data.result);
     };
-    worker.postMessage({ files, compileTests: options, buildThreads: buildThreads() });
+    worker.postMessage({
+      files,
+      compileTests: project ? undefined : options,
+      compileUserPlugin: mode === "plugin",
+      buildThreads: buildThreads(),
+    });
   });
 }
 
@@ -223,7 +237,7 @@ export function summarize(result) {
   return result;
 }
 export function testSession() {
-  let cache;
+  let cache, projectCache;
   return async function run(
     files,
     { signal, log, filter, discover = false, artifacts, includeChain = true },
@@ -243,7 +257,8 @@ export function testSession() {
       discover,
       cached: false,
     };
-    const chains = chainPaths(files);
+    const users = userPaths(files);
+    const chains = [...chainPaths(files), ...users];
     const web = filter?.filter(([s]) => !chains.includes(s));
     if (files.has("tests/pside.json") && (!web || web.length)) {
       const before = performance.now();
@@ -277,17 +292,64 @@ export function testSession() {
       for (const path of chains) {
         if (filter && !filter.some(([s]) => s === path)) continue;
         const script = decode(files.get(path));
-        const before = performance.now();
-        log("Running local scenario · " + path);
+        const multi = users.includes(path);
+        const scenario = multi ? readScenario(script) : undefined;
+        const actors = scenario?.users;
+        log((multi ? "Multi-user · " : "Local chain · ") + path);
         if (discover) {
           result.suites.push({
             name: path,
             chain: true,
+            actors,
             checks: [{ name: "Run complete scenario", state: "ready" }],
           });
           continue;
         }
-        const report = await runChain(script, signal);
+        let options;
+        if (multi) {
+          const inputs = [
+            scenario.plugin,
+            ...Object.values(scenario.services ?? {}),
+          ].filter(Boolean);
+          if (inputs.length) {
+            if (
+              !artifacts &&
+              (projectCache?.hash !== hash ||
+                inputs.some((p) => !projectCache.files.has(p)))
+            ) {
+              log("Building project for multi-user tests…");
+              const start = performance.now();
+              const pluginOnly =
+                inputs.length === 1 &&
+                inputs[0] === "client/client-plugin.wasm" &&
+                JSON.parse(decode(files.get("pside.json"))).format ===
+                  "network-v1";
+              const built = await compile(
+                files,
+                undefined,
+                signal,
+                log,
+                pluginOnly ? "plugin" : "project",
+              );
+              projectCache = {
+                hash,
+                files: new Map(
+                  [...built.files].filter(
+                    ([p]) => p.endsWith(".wasm") && !p.startsWith("source/"),
+                  ),
+                ),
+              };
+              result.compileMs += performance.now() - start;
+            } else if (!artifacts) result.cached = true;
+            const outputs = artifacts ?? projectCache.files;
+            options = {
+              artifacts: new Map(inputs.map((p) => [p, outputs.get(p)])),
+            };
+          } else options = {};
+          log("Starting " + scenario.users?.length + " clients · " + path);
+        }
+        const before = performance.now();
+        const report = await runChain(script, signal, options);
         if (!report?.results?.length) throw Error("No checks in " + path);
         const ms = performance.now() - before;
         result.testsMs += ms;
@@ -295,6 +357,7 @@ export function testSession() {
           name: path,
           ms,
           chain: true,
+          actors,
           checks: report.results.map((step, i) => ({
             name: i + 1 + " · " + clean(step.name),
             state: step.ok ? "passed" : "failed",

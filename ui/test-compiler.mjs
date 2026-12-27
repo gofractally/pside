@@ -264,3 +264,67 @@ export async function compileTests(project, options = {}, log = () => {}) {
     outputs,
   };
 }
+
+// Multi-user tests that only need the plugin can skip web assets, CLI, service
+// wrappers and companion packages. Check the full SDK and unit plan first.
+// Use the release compiler's graph and linker. No test alias is substituted.
+export async function compileUserPlugin(files, log) {
+  const { checkPinned } = await import("./pinned.mjs");
+  await checkPinned(files);
+  const { lockedDriver, cargoTools } = await import("./cargo-driver.mjs");
+  const { bytes } = await import("./sdk/input.mjs");
+  const { compileUnits, unitPlan } = await import("./network/units.mjs");
+  const graph = JSON.parse(decode(await bytes("cargo/manifest.json")));
+  const plan = unitPlan(files, graph);
+  const plugin = plan.find((u) => u.role === "plugin");
+  if (!plugin) throw Error("The project needs a client plugin.");
+  // The optimized LLVM pass traps in WebKit on large API libraries.
+  // Use one test profile on both engines. The linked plugin stays optimized.
+  // This test artifact never enters a publishable build.
+  const debugCrates = new Set(
+    plan.filter((u) => u.role === "library").map((u) => u.name),
+  );
+  log("Building test plugin with unoptimized Rust libraries…");
+  const driver = await lockedDriver({
+    project: files,
+    projectRoot: "/work/application",
+    graph,
+    units: new Map(),
+    tools: await cargoTools(),
+    log,
+    debugCrates,
+  });
+  // Rust #[path] may reuse a module from an earlier service or query unit.
+  // Mount the same validated source files the release build made visible.
+  for (const unit of plan) {
+    if (unit === plugin) break;
+    for (const path of unit.files)
+      if (path.endsWith(".rs"))
+        driver.fs.writeFile(driver.root + "/" + path, files.get(path));
+  }
+  const required = new Set([plugin.name]);
+  for (const unit of [...plan].reverse()) {
+    if (!required.has(unit.name)) continue;
+    for (const dep of Object.values(unit.externs))
+      if (dep.startsWith("@")) required.add(dep.slice(1));
+  }
+  const project = new Map(files);
+  const manifest = JSON.parse(get(files, "pside.json"));
+  manifest.units = manifest.units.filter((u) => required.has(u.name));
+  project.set("pside.json", encode(JSON.stringify(manifest)));
+  // A fresh LLVM module per crate avoids cross-crate Wasm traps on WebKit.
+  // nextPass leaves the verified compiler bytes, libraries and VFS intact.
+  const outputs = await compileUnits(
+    project,
+    {
+      ...driver,
+      compile(...args) {
+        driver.nextPass();
+        return driver.compile(...args);
+      },
+    },
+    graph,
+    log,
+  );
+  return { files: outputs };
+}

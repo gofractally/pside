@@ -6,7 +6,11 @@ Build and test Psibase apps in Home. This repository contains the [editor](ui), 
 
 In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and enter **gofractally/pside**. On Mac, choose **Clone with Git**. From the editor, open **Tests**, select this checkout under **Workspace** and choose **Run all**. Choose **Discover** to run an individual suite or case. PsiDE reads [the test manifest](tests/pside.json) and the tests from this checkout. No example bundle or deployment is required.
 
-This runs 23 checks for editor behavior, including change boundaries, API annotations, merge and rebase behavior. It requires no model provider.
+These tests cover editor behavior, API annotations, Git operations and multi-user isolation. They require no model provider.
+
+### Multi-user tests
+
+[Run several clients on one disposable chain](docs/multi-user-tests.md) in the Tests panel or with `clpsi pside test`. Each user runs a separate Supervisor and its own client plugins. Test both a change the user should see and a private event the user must never receive.
 
 ### Tutorial suites
 

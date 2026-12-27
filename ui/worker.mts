@@ -43,6 +43,9 @@ export interface WorkerRequest {
   verify?: VerifyInput;
   lab?: LabCommand;
   runChain?: boolean;
+  compileUserPlugin?: boolean;
+  userClient?: MessagePort;
+  userPorts?: MessagePort[];
   compileTests?: {discover?: boolean; artifacts?: SourceFiles};
   script?: string | null;
   clean?: boolean;
@@ -81,6 +84,12 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
   const { seq, files } = e.data;
   if (files || e.data.verify || e.data.buildThreads != null) setBuildThreads(e.data.buildThreads ?? "auto");
   try {
+    if (e.data.compileUserPlugin) {
+      const { compileUserPlugin } = await import("./test-compiler.mjs");
+      const result = await compileUserPlugin(requireSource(files), (line: string) => postMessage({ line }));
+      postMessage({ result });
+      return;
+    }
     if (e.data.compileTests) {
       const { compileTests } = await import("./test-compiler.mjs");
       const result = await compileTests(requireSource(files), e.data.compileTests,
@@ -169,6 +178,17 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
           lab: { type: "fault", message: describe(err) },
         });
       }
+      return;
+    }
+    if (e.data.userClient) {
+      const { serveUser } = await import("./multi-user.mjs");
+      serveUser(e.data.userClient);
+      return;
+    }
+    if (e.data.userPorts) {
+      const { runUsers } = await import("./multi-user.mjs");
+      const report = await runUsers(e.data.script ?? "", e.data.userPorts, e.data.artifacts);
+      postMessage({ chainReport: report });
       return;
     }
     if (e.data.runChain) {

@@ -1,0 +1,469 @@
+// A MessagePort is the authority for one disposable client. Only the ledger
+// worker gets the full event stream. No project script runs on either side.
+import { createRuntime } from "./chain-runtime.mjs";
+import { openPage } from "./live.mjs";
+import { bytes } from "./sdk/input.mjs";
+import { failure, fromHex, toHex } from "./sdk/live-host.mjs";
+import { isAccountName } from "./sdk/account-codec.mjs";
+import type { SourceFiles } from "./typecheck.mjs";
+
+import { readScenario, required, visibleTo } from "./user-scenario.mjs";
+import type { Step, WireEvent } from "./user-scenario.mjs";
+
+type Start = {
+  account: string;
+  user: string;
+  session: number;
+  chain: string;
+  block: number;
+  time: number;
+  plugin?: Uint8Array;
+  verifiers: string[];
+};
+type Raw = { body: Uint8Array; block: number };
+type Receipt = { id: string; block: number; floor: number };
+type Sink = {
+  state(state: { status: string; reason: string }): void;
+  head(block: number, time: number): void;
+  answer(id: number, block: number, status: number, body: Uint8Array): void;
+  ended(id: number, reason: string): void;
+  events(id: number, block: number, time: number, bodies: Uint8Array[]): void;
+};
+type Commit = {
+  actions: { service: string; method: string; data: Uint8Array }[];
+  evidence?: { verifyService: string; claim: Uint8Array; proof: Uint8Array }[];
+};
+type Reply = { type: string; error?: string; value?: unknown; id?: number; message?: string };
+const digest = async (data: Uint8Array) =>
+  toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", data.slice())));
+const human = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 800);
+const encode = (s: string) => new TextEncoder().encode(s);
+const own = (v: unknown, k: string) => v !== null && typeof v === "object" && Object.hasOwn(v, k);
+// This function runs in a fresh dedicated worker, including its own JS globals.
+// Each client instantiates the broker and plugins with private memories.
+export function serveUser(port: MessagePort) {
+  let page: ReturnType<typeof openPage>, sink: Sink | undefined;
+  let seq = 0,
+    block = 0,
+    time = 0;
+  const subscriptions = new Map<number, string>();
+  const pending = new Map<
+    number,
+    { resolve: (v: Raw | Receipt) => void; reject: (error: Error) => void }
+  >();
+  const ask = <T extends Raw | Receipt = Raw>(data: object) =>
+    new Promise<T>((resolve, reject) => {
+      pending.set(++seq, { resolve: (value) => resolve(value as T), reject });
+      port.postMessage({ ...data, seq });
+    });
+  const raw = (service: string, path: string, body = new Uint8Array()) =>
+    ask({ op: "query", service, path, body });
+  function localEvents(_: unknown, on: Sink) {
+    sink = on;
+    let starting = false;
+    const start = () => {
+      if (starting) return;
+      starting = true;
+      queueMicrotask(() => {
+        on.state({ status: "live", reason: "" });
+        on.head(block, time);
+      });
+    };
+    const unsubscribe = (id: number) => {
+      if (subscriptions.delete(id)) port.postMessage({ op: "unsubscribe", id });
+    };
+    return {
+      start,
+      prepare: start,
+      moment() {},
+      register() {},
+      unsubscribe,
+      stop() {
+        for (const id of subscriptions.keys()) unsubscribe(id);
+        sink = undefined;
+      },
+      subscribe(
+        id: number,
+        service: string,
+        query: string | Uint8Array,
+        target?: { target: string },
+      ) {
+        start();
+        subscriptions.set(id, service);
+        void ask({
+          op: "subscribe",
+          id,
+          service,
+          path: target?.target ?? "/graphql",
+          body: typeof query === "string" ? encode(query) : query,
+        }).then(
+          (ans) => {
+            if (subscriptions.has(id)) on.answer(id, ans.block, 200, ans.body);
+          },
+          (e) => {
+            if (subscriptions.delete(id)) on.ended(id, failure("refused", human(e)));
+          },
+        );
+      },
+    };
+  }
+  async function open(config: Start) {
+    block = config.block;
+    time = config.time;
+    const { account, plugin } = config;
+    const lock = JSON.parse(new TextDecoder().decode(await bytes("live.lock")));
+    const mods = new Map<string, WebAssembly.Module>();
+    await Promise.all(
+      ["supervisor", "tokens", "nft"].map(async (name) => {
+        if (name === account && plugin) return;
+        const data = await bytes(name + ".wasm");
+        required((await digest(data)) === lock[name]?.sha256, "Local module mismatch: " + name);
+        mods.set(name, await WebAssembly.compile(data));
+      }),
+    );
+    if (plugin) mods.set(account, await WebAssembly.compile(plugin.slice()));
+    required(mods.has(account), "Missing project plugin for " + account);
+    page = openPage({
+      ...config,
+      mods,
+      block: () => block,
+      raw,
+      localEvents,
+      commit: ({ actions, evidence = [] }: Commit) =>
+        ask<Receipt>({
+          op: "submit",
+          actions: actions.map((a) => ({
+            service: a.service,
+            method: a.method,
+            bytes: toHex(a.data),
+          })),
+          evidence: evidence.map((e) => ({
+            service: e.verifyService,
+            claim: toHex(e.claim),
+            proof: toHex(e.proof),
+          })),
+        }).catch((e) => {
+          throw Error(failure("chain", human(e)));
+        }),
+      log: (line: string) => port.postMessage({ op: "log", line }),
+      send: (message: Reply) => port.postMessage({ op: "page", message }),
+      onEvent: (name: string, value: unknown) => port.postMessage({ op: "event", name, value }),
+    });
+    port.postMessage({ op: "opened" });
+  }
+  port.onmessage = async ({ data: m }) => {
+    try {
+      if (m.op === "init") await open(m.config);
+      else if (m.op === "page") await page.handle(m.request);
+      else if (m.op === "response") {
+        const p = pending.get(m.seq);
+        pending.delete(m.seq);
+        if (m.error) p?.reject(Error(m.error));
+        else p?.resolve(m.answer);
+      } else if (m.op === "block") {
+        block = m.block;
+        time = m.time;
+        // Count what crossed the port, including late messages for a
+        // subscription the plugin dropped. A quiet plugin cannot hide a leak.
+        const counts = new Map<string, number>();
+        for (const { id, service, bodies } of m.groups) {
+          counts.set(service, (counts.get(service) ?? 0) + bodies.length);
+          if (subscriptions.get(id) === service) sink?.events(id, block, time, bodies);
+        }
+        sink?.head(block, time);
+        port.postMessage({ op: "received", block, counts });
+      } else if (m.op === "close") {
+        page?.close();
+        port.close();
+      }
+    } catch (e) {
+      port.postMessage({ op: "error", error: human(e) });
+    }
+  };
+}
+
+function expected(value: unknown, fields: Step["expect"]) {
+  for (const [path, want] of Object.entries(fields ?? {})) {
+    let got = value;
+    for (const key of path.split(".")) {
+      required(own(got, key), "Missing field " + path);
+      got = (got as Record<string, unknown>)[key];
+    }
+    required(
+      Object.is(got, want),
+      path + " expected " + JSON.stringify(want) + ", got " + String(got).slice(0, 140),
+    );
+  }
+}
+type Check = { name: string; ok: boolean; error?: string };
+function artifact(files: SourceFiles | undefined, path: string) {
+  const wasm = files?.get(path);
+  required(
+    typeof path === "string" &&
+      path.endsWith(".wasm") &&
+      !path.startsWith("source/") &&
+      !!wasm &&
+      wasm.length >= 8 &&
+      wasm.length <= 8 << 20,
+    "Missing or invalid build output " + path,
+  );
+  return wasm;
+}
+export async function runUsers(script: string, ports: MessagePort[], files?: SourceFiles) {
+  const s = readScenario(script);
+  required(isAccountName(s.app), "Invalid test account");
+  required(ports.length === s.users.length, "One worker required per user");
+  const plugin = s.plugin ? artifact(files, s.plugin) : undefined;
+  const run = await createRuntime();
+  const rpc = (request: object) => {
+    const response = run(
+      "chain_live",
+      JSON.stringify({ ...request, now: Math.floor(Date.now() / 1000) }),
+    );
+    if (!response.ok) throw Error(response.error || "Chain request failed");
+    return response;
+  };
+  const tickets = s.app === "tickets";
+  let hashes: string[] | undefined;
+  const names = tickets ? [s.app, s.app + "+1", "verify-tkt"] : [s.app, s.app + "+1"];
+  if (s.services) {
+    const modules = names.map((name) => artifact(files, s.services![name]));
+    run.stageServices(modules, s.app);
+    hashes = await Promise.all(modules.map(digest));
+  }
+  const info = rpc({
+    op: "boot",
+    app: hashes && !tickets ? s.app : undefined,
+    services: hashes,
+    seed: false,
+  });
+  for (const [i, sha] of (hashes ?? []).entries())
+    required(
+      info.services.some(
+        (row: { account: string; sha256: string; source: string }) =>
+          row.account === names[i] && row.source === "project" && row.sha256 === sha,
+      ),
+      "Service mismatch: " + names[i],
+    );
+  let head: number = info.block;
+  let notify = () => {},
+    fatal = "",
+    serial = 0;
+  const clients = s.users.map((user, i) => {
+    required(own(info.accounts, user), "Unknown test user " + user);
+    return {
+      user,
+      session: i + 1,
+      port: ports[i],
+      opened: false,
+      synced: 0,
+      received: head,
+      log: "",
+      subscriptions: new Map<number, { service: string; from: number }>(),
+      events: new Map<string, unknown[]>(),
+      deliveries: new Map<string, number>(),
+      replies: new Map<number, Reply>(),
+    };
+  });
+  const results: Check[] = [];
+  async function until(test: () => boolean, label: string) {
+    const deadline = performance.now() + 12000;
+    while (!test() && !fatal) {
+      const left = deadline - performance.now();
+      required(
+        left > 0,
+        "Timed out waiting for " +
+          label +
+          " · " +
+          clients.map((c) => c.user + " @" + c.synced + " " + c.log).join(" / "),
+      );
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left);
+        notify = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+    if (fatal) throw Error(fatal);
+  }
+  // The same operation takes the snapshot and records its watermark. There
+  // is no await between them, or between committing and routing a block.
+  function distribute(r: { block: number; clock: number; events: WireEvent[] }) {
+    head = r.block;
+    for (const c of clients) {
+      const groups = [];
+      for (const [id, sub] of c.subscriptions) {
+        if (head <= sub.from) continue;
+        const bodies = r.events
+          .filter((e) => visibleTo(e, c.user, sub.service))
+          .map((e) => fromHex(e.bytes));
+        if (!bodies.length) continue;
+        groups.push({ id, service: sub.service, bodies });
+      }
+      // No unauthorized payloads, audience lists, transaction trace or
+      // cross-user balances ever cross the client's port. Everyone gets head.
+      c.port.postMessage({ op: "block", block: head, time: r.clock, groups });
+    }
+  }
+  try {
+    for (const c of clients) {
+      const { user, session, port } = c;
+      port.onmessage = ({ data: m }) => {
+        try {
+          if (m.op === "opened") c.opened = true;
+          if (m.op === "error") throw Error(m.error);
+          if (m.op === "log") c.log = String(m.line).slice(0, 250);
+          if (m.op === "received") {
+            required(m.block > c.received && m.block <= head, "Unexpected delivery watermark");
+            c.received = m.block;
+            for (const [service, n] of m.counts)
+              c.deliveries.set(service, (c.deliveries.get(service) ?? 0) + n);
+          }
+          if (m.op === "event") {
+            const items = c.events.get(m.name) ?? [];
+            items.push(m.value);
+            c.events.set(m.name, items);
+            if (s.sync && m.name === s.sync && Number.isSafeInteger(m.value?.block))
+              c.synced = Math.max(c.synced, Math.min(head, m.value.block));
+          }
+          if (m.op === "page") {
+            const p = m.message;
+            if (p.type === "reply") c.replies.set(p.id, p);
+            if (p.type === "approval") throw Error("Scenario needs an approval decision");
+          }
+          if (m.op === "unsubscribe") c.subscriptions.delete(m.id);
+          if (m.op === "query" || m.op === "subscribe") {
+            const r = rpc({
+              op: "query",
+              user,
+              service: m.service,
+              path: m.path,
+              body: toHex(m.body),
+            });
+            required(r.status === 200, m.service + " " + m.path + " (" + r.status + ")");
+            if (m.op === "subscribe")
+              c.subscriptions.set(m.id, { service: m.service, from: r.block });
+            port.postMessage({
+              op: "response",
+              seq: m.seq,
+              answer: { body: fromHex(r.body), block: r.block },
+            });
+          }
+          if (m.op === "submit") {
+            const r = rpc({ op: "submit", user, actions: m.actions, evidence: m.evidence });
+            distribute(r);
+            port.postMessage({
+              op: "response",
+              seq: m.seq,
+              answer: { id: r.id, block: head, floor: head },
+            });
+          }
+        } catch (e) {
+          if (m.seq) port.postMessage({ op: "response", seq: m.seq, error: human(e) });
+          else fatal = user + " · " + human(e);
+        }
+        notify();
+      };
+      port.postMessage({
+        op: "init",
+        config: {
+          account: s.app,
+          user,
+          session,
+          chain: info.chainId,
+          plugin,
+          block: head,
+          time: info.clock,
+          verifiers: tickets ? ["verify-tkt"] : [],
+        },
+      });
+    }
+    await until(() => clients.every((c) => c.opened), "client workers");
+    const sync = async () => {
+      await until(
+        () => clients.every((c) => c.received === head),
+        "all clients to receive block " + head,
+      );
+      if (s.sync)
+        await until(() => clients.every((c) => c.synced >= head), s.sync + " at block " + head);
+    };
+    await sync();
+    for (const step of s.steps) {
+      const label = step.reset
+        ? "Clear observations"
+        : step.as + " · " + (step.call ?? step.event ?? step.deliveries + " deliveries");
+      let name = label;
+      try {
+        if (step.reset === true) {
+          for (const c of clients) {
+            c.events.clear();
+            c.deliveries.clear();
+          }
+        } else {
+          const c = clients.find((v) => v.user === step.as);
+          required(!!c, "Unknown actor " + step.as);
+          if (step.call) {
+            const id = ++serial,
+              before = head;
+            c.port.postMessage({
+              op: "page",
+              request: {
+                type: "call",
+                id,
+                session: c.session,
+                method: step.call,
+                args: step.args ?? {},
+              },
+            });
+            await until(() => c.replies.has(id), label);
+            const reply = c.replies.get(id)!;
+            c.replies.delete(id);
+            if (step.reject) {
+              required(
+                !!reply.error && reply.error.includes(step.reject),
+                "Expected refusal " + step.reject + ", got " + (reply.error ?? "success"),
+              );
+              required(head === before, "A refused call committed a transaction");
+              name += " refused";
+            } else {
+              if (reply.error) throw Error(reply.error);
+              expected(reply.value, step.expect);
+            }
+            await sync();
+            if (head > before) name += " · block " + head;
+          } else {
+            if (step.event && step.count! > 0 && !s.sync)
+              await until(() => (c.events.get(step.event!)?.length ?? 0) >= step.count!, label);
+            const items = c.events.get(step.event ?? "") ?? [];
+            const count = step.event
+              ? items.length
+              : (c.deliveries.get(step.deliveries ?? "") ?? 0);
+            required(
+              !!(step.event || step.deliveries) && count === step.count,
+              "Expected " + step.count + ", got " + count,
+            );
+            expected(items.at(-1), step.expect);
+            name += " × " + count;
+          }
+        }
+        if (step.expect)
+          name +=
+            " · " +
+            Object.entries(step.expect)
+              .map(([k, v]) => k + " = " + String(v))
+              .join(", ");
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: human(e) });
+        break;
+      }
+    }
+  } finally {
+    for (const p of ports) {
+      p.postMessage({ op: "close" });
+      p.close();
+    }
+  }
+  return { results };
+}
