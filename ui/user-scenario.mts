@@ -4,6 +4,9 @@
 export type Step = {
   as?: string;
   call?: string;
+  frame?: string;
+  presented?: boolean;
+  introductions?: number;
   args?: Record<string, unknown>;
   reject?: string;
   reset?: boolean;
@@ -15,6 +18,11 @@ export type Step = {
 export type Scenario = {
   app: string;
   users: string[];
+  frame?: {
+    entry: string;
+    schema: string;
+    contacts: Record<string, string[]>;
+  };
   sync?: string;
   plugin?: string;
   services?: Record<string, string>;
@@ -42,7 +50,7 @@ function fields(v: unknown, keys: string[], where: string) {
 }
 export function readScenario(script: string): Scenario {
   const s: Scenario = JSON.parse(script);
-  fields(s, ["app", "users", "steps", "plugin", "services", "sync"], "scenario");
+  fields(s, ["app", "users", "steps", "plugin", "services", "sync", "frame"], "scenario");
   required(
     text(s.app) && /^[a-z]/.test(s.app) && !["supervisor", "home", "cli"].includes(s.app),
     "Invalid test app",
@@ -56,6 +64,28 @@ export function readScenario(script: string): Scenario {
     "Choose 2 to 5 distinct test users",
   );
   required(s.sync === undefined || text(s.sync), "Provide the event name for sync");
+  if (s.frame !== undefined) {
+    const f = s.frame;
+    fields(f, ["entry", "schema", "contacts"], "frame");
+    required(
+      text(f.entry) && /^tests?\/(?:[\w-]+\/)*[\w.-]+\.tsx?$/.test(f.entry),
+      "Expected a TypeScript frame entry in tests/",
+    );
+    required(
+      text(f.schema) && /^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)?$/.test(f.schema),
+      "Invalid message schema path",
+    );
+    fields(f.contacts, s.users, "contacts");
+    for (const user of s.users) {
+      const list = f.contacts[user];
+      required(
+        Array.isArray(list) &&
+          list.every((other) => other !== user && s.users.includes(other)) &&
+          new Set(list).size === list.length,
+        "Invalid contact list for " + user,
+      );
+    }
+  }
   if (s.services !== undefined) {
     const names = [s.app, s.app + "+1"];
     if (s.app === "tickets") names.push("verify-tkt");
@@ -84,9 +114,32 @@ export function readScenario(script: string): Scenario {
       fields(step, ["reset"], where);
       continue;
     }
+    if (step.presented === true) {
+      fields(step, ["presented"], where);
+      required(!!s.frame, "Peer check needs a frame");
+      continue;
+    }
     required(text(step.as) && s.users.includes(step.as), "Unknown actor in " + where);
-    if (text(step.call)) {
-      fields(step, ["as", "call", "args", step.reject === undefined ? "expect" : "reject"], where);
+    if (step.introductions !== undefined) {
+      fields(step, ["as", "introductions"], where);
+      required(
+        !!s.frame && Number.isSafeInteger(step.introductions) && step.introductions >= 0,
+        "Invalid peer count in " + where,
+      );
+      continue;
+    }
+    if (text(step.call) || text(step.frame)) {
+      required(!step.frame || !!s.frame, "Browser method needs a frame");
+      fields(
+        step,
+        [
+          "as",
+          step.frame ? "frame" : "call",
+          "args",
+          step.reject === undefined ? "expect" : "reject",
+        ],
+        where,
+      );
       required(step.args === undefined || record(step.args), "Invalid arguments in " + where);
       required(step.reject === undefined || text(step.reject), "Expected refusal text in " + where);
     } else {

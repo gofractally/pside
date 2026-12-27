@@ -265,15 +265,18 @@ export async function compileTests(project, options = {}, log = () => {}) {
   };
 }
 
-// Multi-user tests that only need the plugin can skip web assets, CLI, service
-// wrappers and companion packages. Check the full SDK and unit plan first.
+// Compile the client and optional chain services from the same checkout.
+// Skip CLI, web assets and unrequested services. Check the full SDK and unit plan first.
 // Use the release compiler's graph and linker. No test alias is substituted.
-export async function compileUserPlugin(files, log) {
-  const { checkPinned } = await import("./pinned.mjs");
+export async function compileUserPlugin(files, log, withServices = false) {
+  const { checkPinned, profile } = await import("./pinned.mjs");
   await checkPinned(files);
   const { lockedDriver, cargoTools } = await import("./cargo-driver.mjs");
   const { bytes } = await import("./sdk/input.mjs");
-  const { compileUnits, unitPlan } = await import("./network/units.mjs");
+  const { compileUnits, unitPlan } =
+    profile(files) === "system"
+      ? await import("./network/system-units.mjs")
+      : await import("./network/units.mjs");
   const graph = JSON.parse(decode(await bytes("cargo/manifest.json")));
   const plan = unitPlan(files, graph);
   const plugin = plan.find((u) => u.role === "plugin");
@@ -303,6 +306,11 @@ export async function compileUserPlugin(files, log) {
         driver.fs.writeFile(driver.root + "/" + path, files.get(path));
   }
   const required = new Set([plugin.name]);
+  if (withServices) {
+    for (const unit of plan)
+      if (unit.role === "service" || unit.role === "query")
+        required.add(unit.name);
+  }
   for (const unit of [...plan].reverse()) {
     if (!required.has(unit.name)) continue;
     for (const dep of Object.values(unit.externs))

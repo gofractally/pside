@@ -1,5 +1,5 @@
 // A MessagePort is the authority for one disposable client. Only the ledger
-// worker gets the full event stream. No project script runs on either side.
+// worker gets the full event stream. Project scripts run only in the sandboxed frames.
 import { createRuntime } from "./chain-runtime.mjs";
 import { openPage } from "./live.mjs";
 import { bytes } from "./sdk/input.mjs";
@@ -41,7 +41,12 @@ const encode = (s: string) => new TextEncoder().encode(s);
 const own = (v: unknown, k: string) => v !== null && typeof v === "object" && Object.hasOwn(v, k);
 // This function runs in a fresh dedicated worker, including its own JS globals.
 // Each client instantiates the broker and plugins with private memories.
-export function serveUser(port: MessagePort) {
+export function serveUser(port: MessagePort, frame?: MessagePort) {
+  required(!!frame, "Missing client frame");
+  const ui = frame;
+  let dispatch: (request: { id: number }) => void;
+  const events = new Map<number, { name: string; value: unknown }>();
+  let eventId = 0;
   let page: ReturnType<typeof openPage>, sink: Sink | undefined;
   let seq = 0,
     block = 0,
@@ -146,15 +151,63 @@ export function serveUser(port: MessagePort) {
           throw Error(failure("chain", human(e)));
         }),
       log: (line: string) => port.postMessage({ op: "log", line }),
-      send: (message: Reply) => port.postMessage({ op: "page", message }),
-      onEvent: (name: string, value: unknown) => port.postMessage({ op: "event", name, value }),
+      send: (message: Reply) => {
+        if (message.type === "reply") ui.postMessage({ op: "reply", ...message });
+        else if (message.type === "approval") port.postMessage({ op: "page", message });
+      },
+      onEvent: (name: string, value: unknown) => {
+        // Count the original payload only after it reached this user's page.
+        events.set(++eventId, { name, value });
+        ui.postMessage({ op: "event", id: eventId, name, value });
+      },
     });
-    port.postMessage({ op: "opened" });
+    // Only expose this page's call interface. Identity, session, the ledger,
+    // raw queries, decisions and transaction submission stay in the worker.
+    let active: number | undefined;
+    ui.onmessage = async ({ data: m }) => {
+      try {
+        if (m.op === "ready") port.postMessage({ op: "opened" });
+        else if (m.op === "error") throw Error(m.error);
+        else if (m.op === "plugin") {
+          required(
+            Number.isSafeInteger(m.id) && m.id > 0 && typeof m.method === "string",
+            "Invalid plugin call",
+          );
+          await page.handle({
+            type: "call",
+            session: config.session,
+            id: m.id,
+            method: m.method,
+            args: m.args,
+          });
+        } else if (m.op === "seen") {
+          const event = events.get(m.id);
+          required(!!event, "Unknown event");
+          events.delete(m.id);
+          port.postMessage({ op: "event", ...event });
+        } else if (m.op === "result") {
+          required(active !== undefined && active === m.id, "Unsolicited frame result");
+          port.postMessage({
+            op: "page",
+            message: { type: "reply", id: active, value: m.value, error: m.error },
+          });
+          active = undefined;
+        }
+      } catch (e) {
+        port.postMessage({ op: "error", error: human(e) });
+      }
+    };
+    dispatch = (request) => {
+      required(active === undefined, "Overlapping steps");
+      active = request.id;
+      ui.postMessage({ op: "step", ...request });
+    };
+    ui.postMessage({ op: "start", user: config.user });
   }
   port.onmessage = async ({ data: m }) => {
     try {
       if (m.op === "init") await open(m.config);
-      else if (m.op === "page") await page.handle(m.request);
+      else if (m.op === "page") dispatch(m.request);
       else if (m.op === "response") {
         const p = pending.get(m.seq);
         pending.delete(m.seq);
@@ -174,6 +227,7 @@ export function serveUser(port: MessagePort) {
         port.postMessage({ op: "received", block, counts });
       } else if (m.op === "close") {
         page?.close();
+        ui.close();
         port.close();
       }
     } catch (e) {
@@ -209,7 +263,12 @@ function artifact(files: SourceFiles | undefined, path: string) {
   );
   return wasm;
 }
-export async function runUsers(script: string, ports: MessagePort[], files?: SourceFiles) {
+export async function runUsers(
+  script: string,
+  ports: MessagePort[],
+  files?: SourceFiles,
+  peerControl?: MessagePort,
+) {
   const s = readScenario(script);
   required(isAccountName(s.app), "Invalid test account");
   required(ports.length === s.users.length, "One worker required per user");
@@ -266,8 +325,18 @@ export async function runUsers(script: string, ports: MessagePort[], files?: Sou
     };
   });
   const results: Check[] = [];
+  required(!!peerControl === !!s.frame, "Missing peer controls");
+  type PeerStats = { authenticated: number; presented: number; inbound: Record<string, number> };
+  let peerStats: PeerStats | undefined;
+  const latestStats = () => peerStats;
+  if (peerControl)
+    peerControl.onmessage = ({ data }) => {
+      if (data.error) fatal = data.error;
+      else peerStats = data.stats;
+      notify();
+    };
   async function until(test: () => boolean, label: string) {
-    const deadline = performance.now() + 12000;
+    const deadline = performance.now() + (s.frame ? 30000 : 12000);
     while (!test() && !fatal) {
       const left = deadline - performance.now();
       required(
@@ -389,13 +458,46 @@ export async function runUsers(script: string, ports: MessagePort[], files?: Sou
         await until(() => clients.every((c) => c.synced >= head), s.sync + " at block " + head);
     };
     await sync();
+    let baseline: Record<string, number> = {};
+    const observePeers = async (label: string, ready = false) => {
+      peerStats = undefined;
+      peerControl!.postMessage({ ready });
+      await until(() => !!latestStats(), label);
+      return latestStats()!;
+    };
     for (const step of s.steps) {
       const label = step.reset
         ? "Clear observations"
-        : step.as + " · " + (step.call ?? step.event ?? step.deliveries + " deliveries");
+        : step.presented
+          ? "Authenticated dock.peer presence"
+          : step.as +
+            " · " +
+            (step.frame ??
+              step.call ??
+              step.event ??
+              (step.introductions !== undefined
+                ? "inbound introductions"
+                : step.deliveries + " deliveries"));
       let name = label;
       try {
-        if (step.reset === true) {
+        if (step.presented || step.introductions !== undefined) {
+          const stats = await observePeers(label, step.presented);
+          if (step.presented) {
+            required(
+              stats.authenticated === clients.length && stats.presented === clients.length,
+              "Some clients did not present",
+            );
+            name += " × " + clients.length;
+          } else {
+            const count = stats.inbound[step.as!] - (baseline[step.as!] ?? 0);
+            required(
+              count === step.introductions,
+              "Expected " + step.introductions + ", got " + count,
+            );
+            name += " × " + count;
+          }
+        } else if (step.reset === true) {
+          if (peerControl) baseline = (await observePeers(label)).inbound;
           for (const c of clients) {
             c.events.clear();
             c.deliveries.clear();
@@ -403,7 +505,7 @@ export async function runUsers(script: string, ports: MessagePort[], files?: Sou
         } else {
           const c = clients.find((v) => v.user === step.as);
           required(!!c, "Unknown actor " + step.as);
-          if (step.call) {
+          if (step.call || step.frame) {
             const id = ++serial,
               before = head;
             c.port.postMessage({
@@ -411,7 +513,7 @@ export async function runUsers(script: string, ports: MessagePort[], files?: Sou
               request: {
                 type: "call",
                 id,
-                session: c.session,
+                frame: step.frame,
                 method: step.call,
                 args: step.args ?? {},
               },
@@ -460,6 +562,7 @@ export async function runUsers(script: string, ports: MessagePort[], files?: Sou
       }
     }
   } finally {
+    peerControl?.close();
     for (const p of ports) {
       p.postMessage({ op: "close" });
       p.close();

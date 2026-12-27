@@ -1,3 +1,4 @@
+import { readScenario } from "./user-scenario.mjs";
 import { buildThreads } from "./build-jobs.mjs";
 // Each run owns a ledger worker. Multi-user tests add a worker per
 // client. None of these workers receives real credentials or a signer.
@@ -9,7 +10,14 @@ export function runChain(script, signal, users) {
       new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
     const worker = startWorker();
     const workers = [worker];
+    let stopped = false,
+      intro;
+    const dispose = [];
     const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      for (const close of dispose) close();
+      intro?.close();
       for (const w of workers) w.terminate();
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
@@ -25,6 +33,7 @@ export function runChain(script, signal, users) {
     signal?.addEventListener("abort", cancel, { once: true });
     worker.onmessage = ({ data }) => {
       if (data.chainReport === undefined && !data.error) return;
+      if (intro && data.chainReport) data.chainReport.peer = intro.stats();
       stop();
       if (data.error) reject(Error(data.error));
       else resolve(data.chainReport);
@@ -33,7 +42,7 @@ export function runChain(script, signal, users) {
       stop();
       reject(Error(e.message || "Unable to start test worker"));
     };
-    try {
+    async function launch() {
       if (!users) {
         worker.postMessage({
           runChain: true,
@@ -42,25 +51,55 @@ export function runChain(script, signal, users) {
         });
         return;
       }
-      const names = JSON.parse(script).users;
-      if (!Array.isArray(names) || names.length < 2 || names.length > 5)
-        throw Error("Choose 2 to 5 distinct test users");
-      const userPorts = names.map(() => {
+      const scenario = readScenario(script);
+      const { mountUser } = await import("./user-frame.mjs");
+      if (stopped) return;
+      let peerControl;
+      if (scenario.frame) {
+        if (!users.src || !users.schema)
+          throw Error("Missing peer test inputs");
+        const { createPeerIntro } = await import("./peer-intro.mjs");
+        intro = await createPeerIntro({
+          users: scenario.users,
+          app: scenario.app,
+          schema: users.schema,
+          contacts: scenario.frame.contacts,
+        });
+        if (stopped) return intro.close();
+        const { port1, port2 } = new MessageChannel();
+        dispose.push(() => port1.close());
+        port1.onmessage = async ({ data }) => {
+          try {
+            if (data.ready) await intro.ready();
+            port1.postMessage({ stats: intro.stats() });
+          } catch (error) {
+            port1.postMessage({ error: String(error) });
+          }
+        };
+        peerControl = port2;
+      }
+      const userPorts = scenario.users.map((user) => {
         const client = startWorker();
         workers.push(client);
         client.onerror = worker.onerror;
         client.onmessage = worker.onmessage;
         const { port1, port2 } = new MessageChannel();
-        client.postMessage({ userClient: port2 }, [port2]);
+        const ui = new MessageChannel();
+        dispose.push(mountUser(user, ui.port1, intro, users.src));
+        client.postMessage({ userClient: port2, userFrame: ui.port2 }, [
+          port2,
+          ui.port2,
+        ]);
         return port1;
       });
       worker.postMessage(
-        { userPorts, script, artifacts: users.artifacts },
-        userPorts,
+        { userPorts, peerControl, script, artifacts: users.artifacts },
+        peerControl ? [...userPorts, peerControl] : userPorts,
       );
-    } catch (error) {
+    }
+    launch().catch((error) => {
       stop();
       reject(error);
-    }
+    });
   });
 }

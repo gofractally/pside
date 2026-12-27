@@ -57,7 +57,8 @@ function compile(files, options, signal, log, mode = "browser") {
     worker.postMessage({
       files,
       compileTests: project ? undefined : options,
-      compileUserPlugin: mode === "plugin",
+      compileUserPlugin: mode === "plugin" || mode === "clients",
+      withServices: mode === "clients",
       buildThreads: buildThreads(),
     });
   });
@@ -237,7 +238,7 @@ export function summarize(result) {
   return result;
 }
 export function testSession() {
-  let cache, projectCache;
+  let cache, projectCache, frameCache;
   return async function run(
     files,
     { signal, log, filter, discover = false, artifacts, includeChain = true },
@@ -301,6 +302,7 @@ export function testSession() {
             name: path,
             chain: true,
             actors,
+            ...(scenario?.frame ? { peerTest: true } : {}),
             checks: [{ name: "Run complete scenario", state: "ready" }],
           });
           continue;
@@ -319,8 +321,9 @@ export function testSession() {
             ) {
               log("Building project for multi-user tests…");
               const start = performance.now();
-              const pluginOnly =
-                inputs.length === 1 &&
+              const testUnits =
+                (inputs.length === 1 ||
+                  (scenario.services && inputs.length === 3)) &&
                 inputs[0] === "client/client-plugin.wasm" &&
                 JSON.parse(decode(files.get("pside.json"))).format ===
                   "network-v1";
@@ -329,7 +332,11 @@ export function testSession() {
                 undefined,
                 signal,
                 log,
-                pluginOnly ? "plugin" : "project",
+                testUnits
+                  ? scenario.services
+                    ? "clients"
+                    : "plugin"
+                  : "project",
               );
               projectCache = {
                 hash,
@@ -346,7 +353,46 @@ export function testSession() {
               artifacts: new Map(inputs.map((p) => [p, outputs.get(p)])),
             };
           } else options = {};
-          log("Starting " + scenario.users?.length + " clients · " + path);
+          if (scenario.frame) {
+            const { entry, schema } = scenario.frame;
+            if (!files.has(entry)) throw Error("Missing frame entry " + entry);
+            options.schema = files.get(schema);
+            if (!options.schema?.length)
+              throw Error("Missing message schema " + schema);
+            if (frameCache?.hash !== hash || frameCache.entry !== entry) {
+              log("Compiling isolated browser clients · " + entry);
+              const start = performance.now();
+              const snapshot = new Map(files);
+              const wrapper = "pside-frame-entry.ts";
+              if (files.has(wrapper))
+                throw Error("Reserved test path " + wrapper);
+              const encode = (text) => new TextEncoder().encode(text);
+              snapshot.set(
+                wrapper,
+                encode(
+                  "import start from " +
+                    JSON.stringify("./" + entry) +
+                    ";globalThis.__psideFrame = start;",
+                ),
+              );
+              // No fixture aliases, test clock or app-provided compiler hooks.
+              snapshot.set(
+                "tests/pside.json",
+                encode(JSON.stringify({ entry: wrapper })),
+              );
+              const { code } = await compile(snapshot, {}, signal, log);
+              frameCache = {
+                hash,
+                entry,
+                src: "data:text/javascript;base64," + base64(code),
+              };
+              result.compileMs += performance.now() - start;
+            }
+            options.src = frameCache.src;
+          }
+          log(
+            "Starting " + scenario.users?.length + " client frames · " + path,
+          );
         }
         const before = performance.now();
         const report = await runChain(script, signal, options);
@@ -358,6 +404,7 @@ export function testSession() {
           ms,
           chain: true,
           actors,
+          ...(report.peer ? { peer: report.peer } : {}),
           checks: report.results.map((step, i) => ({
             name: i + 1 + " · " + clean(step.name),
             state: step.ok ? "passed" : "failed",

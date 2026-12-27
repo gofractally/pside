@@ -10,7 +10,7 @@ These tests cover editor behavior, API annotations, Git operations and multi-use
 
 ### Multi-user tests
 
-[Run several clients on one disposable chain](docs/multi-user-tests.md) in the Tests panel or with `clpsi pside test`. Each user runs a separate Supervisor and its own client plugins. Test both a change the user should see and a private event the user must never receive.
+[Run several clients on one disposable chain](docs/multi-user-tests.md) in the Tests panel or with `clpsi pside test`. Each user runs in a separate sandboxed browser frame with a private Supervisor and client plugins. [Test peer introductions and WebRTC](docs/multi-user-tests.md#browser-frames-and-peer-introductions) with disposable identities and your project’s published message schema. Test both a change the user should see and a private event the user must never receive.
 
 ### Tutorial suites
 
@@ -22,7 +22,7 @@ For a project using the `network-v1` profile, **Build** checks the installed SDK
 
 To try the workflow, open [gofractally/tokens](https://github.com/gofractally/tokens). Select **Tests**, check for **Working files** and select **Run all**. A browser worker compiles the Rust ledger tests directly from the library sources. The scratch module is discarded after testing. **Discover** lists test names without invoking the Rust compiler. A full release build can take several minutes. Save the Rust SDK through **Offline** before disconnecting.
 
-The [network SDK profile](ui/network) keeps its pinned driver revisions separate from the editor’s own build recipe. Its compiler and library blobs come from the existing SDK. To check both SDK input lists and the offline manifest, run `node tools/network-sdk.mjs PATH_TO_PSIDE_KIT`. Add `--update` after changing the profile to refresh the offline hashes. Updating the profile requires reviewing the corresponding SDK and project locks together.
+The [network SDK profile](ui/network) keeps its pinned driver revisions separate from the editor’s own build recipe. Its compiler and library blobs come from the existing SDK. To check the units, network and system SDK input lists and the offline manifest, run `node tools/network-sdk.mjs PATH_TO_PSIDE_KIT`. Add `--update` after changing the profile to refresh the offline hashes. Updating the profile requires reviewing the corresponding SDK and project locks together.
 
 ## Measure data efficiency
 

@@ -44,6 +44,9 @@ export interface WorkerRequest {
   lab?: LabCommand;
   runChain?: boolean;
   compileUserPlugin?: boolean;
+  withServices?: boolean;
+  userFrame?: MessagePort;
+  peerControl?: MessagePort;
   userClient?: MessagePort;
   userPorts?: MessagePort[];
   compileTests?: {discover?: boolean; artifacts?: SourceFiles};
@@ -86,7 +89,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
   try {
     if (e.data.compileUserPlugin) {
       const { compileUserPlugin } = await import("./test-compiler.mjs");
-      const result = await compileUserPlugin(requireSource(files), (line: string) => postMessage({ line }));
+      const result = await compileUserPlugin(requireSource(files), (line: string) => postMessage({ line }), e.data.withServices);
       postMessage({ result });
       return;
     }
@@ -182,12 +185,12 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     if (e.data.userClient) {
       const { serveUser } = await import("./multi-user.mjs");
-      serveUser(e.data.userClient);
+      serveUser(e.data.userClient, e.data.userFrame);
       return;
     }
     if (e.data.userPorts) {
       const { runUsers } = await import("./multi-user.mjs");
-      const report = await runUsers(e.data.script ?? "", e.data.userPorts, e.data.artifacts);
+      const report = await runUsers(e.data.script ?? "", e.data.userPorts, e.data.artifacts, e.data.peerControl);
       postMessage({ chainReport: report });
       return;
     }

@@ -61,3 +61,49 @@ test("each step has exactly one operation and checks cannot be silently dropped"
     assert.throws(() => run({ steps: [step] }));
   }
 });
+
+const frame = {
+  entry: "tests/peer.ts",
+  schema: "site/message-schema",
+  contacts: { alice: ["bob"], bob: ["alice"], carol: [] },
+};
+
+test("peer adapters, presence barriers and per-actor counts are explicit", () => {
+  const steps = [
+    { as: "alice", frame: "start", args: { to: "bob" } },
+    { presented: true },
+    { as: "carol", introductions: 0 },
+  ];
+  assert.deepEqual(run({ frame, steps }).steps, steps);
+  for (const step of steps) assert.throws(() => run({ steps: [step] }));
+});
+
+test("a frame step cannot choose the sender, combine actions or skip an assertion", () => {
+  const as = "bob";
+  for (const step of [
+    { as, frame: "start", from: "alice" },
+    { as, frame: "start", call: "pay" },
+    { as, frame: "start", introductions: 0 },
+    { as, presented: true },
+    { as, introductions: -1 },
+    { as, introductions: 0.5 },
+    { as, introductions: 0, expect: { value: true } },
+  ])
+    assert.throws(() => run({ frame, steps: [step] }));
+});
+
+test("a browser adapter must be local TypeScript with an explicit contact policy", () => {
+  for (const patch of [
+    { entry: "tests/../peer.ts" },
+    { entry: "tests/peer.js" },
+    { entry: "https://app.invalid/peer.ts" },
+    { schema: "../site/message-schema" },
+    { contacts: { alice: [], bob: [] } },
+    { contacts: { ...frame.contacts, alice: ["alice"] } },
+    { contacts: { ...frame.contacts, alice: ["bob", "bob"] } },
+    { contacts: { ...frame.contacts, alice: ["stranger"] } },
+    { contacts: { ...frame.contacts, stranger: ["alice"] } },
+    { iceServers: ["stun:external.invalid"] },
+  ])
+    assert.throws(() => run({ frame: { ...frame, ...patch } }));
+});

@@ -214,7 +214,7 @@ export function attachTests({
         play.setAttribute("aria-label", "Run suite " + s.name);
         const label = el(
           "span",
-          s.actors ? s.name + " · " + s.actors.join(" / ") :
+          s.actors ? s.name + (s.peerTest ? " · dock.peer" : "") + " · " + s.actors.join(" / ") :
             s.chain ? s.name + " · Bundled service Wasm" : s.name,
           "tc-suite",
         );
@@ -225,6 +225,14 @@ export function attachTests({
           play,
         );
         block.append(title);
+        if (s.peer) {
+          const p = s.peer;
+          block.append(el("p",
+            "dock.peer · " + p.authenticated + " authenticated · " +
+            p.delivered + " introductions delivered · " + p.rejected + " refused",
+            "tc-peer",
+          ));
+        }
         for (const c of matches) {
           const row = el("div", "", "tc-case");
           row.append(
