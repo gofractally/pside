@@ -36,7 +36,11 @@ function prepare(files, { imports = {}, preamble = {}, mount = {} }) {
   )
     return;
   const raw = new Map();
-  for (const [path, b] of [...files]) {
+  // The folder picker, Git and the CLI enumerate files in different orders.
+  // Keep the original byte references while aliases and preambles replace
+  // entries in the scratch map. Fixtures must always see the input tree.
+  const originals = new Map(files);
+  for (const [path, b] of originals) {
     if (!/\.(?:[jt]sx?|mjs|mts)$/.test(path)) continue;
     const original = decode(b);
     let body = original;
@@ -82,9 +86,9 @@ function prepare(files, { imports = {}, preamble = {}, mount = {} }) {
         else return match;
         if (binary) {
           const key = "pside-test-binary/" + raw.size + ".js";
-          if (!files.has(target) || files.has(key))
+          if (!originals.has(target) || files.has(key))
             throw Error("Invalid binary fixture " + target);
-          const bytes = files.get(target);
+          const bytes = originals.get(target);
           let value = "";
           for (let i = 0; i < bytes.length; i += 8192)
             value += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -99,8 +103,8 @@ function prepare(files, { imports = {}, preamble = {}, mount = {} }) {
           raw.set(key, key);
           target = key;
         } else if (exists) {
-          const key = "pside-test-exists/" + files.has(target) + ".js";
-          files.set(key, encode("export default " + files.has(target) + ";"));
+          const key = "pside-test-exists/" + originals.has(target) + ".js";
+          files.set(key, encode("export default " + originals.has(target) + ";"));
           target = key;
         } else if (text) {
           if (!raw.has(target)) {
@@ -109,7 +113,7 @@ function prepare(files, { imports = {}, preamble = {}, mount = {} }) {
             files.set(
               key,
               encode(
-                "export default " + JSON.stringify(get(files, target)) + ";",
+                "export default " + JSON.stringify(get(originals, target)) + ";",
               ),
             );
             raw.set(target, key);
