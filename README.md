@@ -1,6 +1,6 @@
 # PsiDE
 
-Build and test Psibase apps in Home. This repository contains the [editor](ui), [client plugin](client-plugin), [terminal view](cli-view), [project templates](templates) and [test chain](test-chain). PsiDE can build its own release using the SDK identified by `pside.lock`. The compiler tools and dependency archives come from that SDK.
+Build and test Psibase apps in Home. This repository contains the [editor](ui), [client plugin](client-plugin), [terminal view](cli-view), [project templates](templates) and [test chain](test-chain). The compiler tools and dependency archives come from the SDK identified by `pside.lock`. The publication changes on this branch require updated client APIs. See [Testing atomic publication](docs/publication.md) for the matching platform workspace and the limits of the released SDK.
 
 ## Run this checkout’s tests
 

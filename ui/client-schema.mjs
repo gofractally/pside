@@ -86,6 +86,12 @@ export function pssz(schema, docs) {
       }
       case "Int":
         return (node.isSigned ? "i" : "u") + node.bits;
+      case "Array": {
+        const n = String(node.len);
+        if (!/^(0|[1-9][0-9]*)$/.test(n) || !Number.isSafeInteger(Number(n)))
+          throw Error("Invalid client array length");
+        return "[" + format(node.type) + "; " + n + "]";
+      }
       case "List":
         return "Vec<" + format(node.type) + ">";
       case "Option":
@@ -97,6 +103,8 @@ export function pssz(schema, docs) {
       case "Tuple":
         return "(" + node.members.map(format).join(", ") + ")";
       case "Custom":
+        // A hex presentation must not erase the fixed length of a digest or CID.
+        if (node.id === "hex" && node.type?.value?.Array) return format(node.type);
         return (
           { bool: "bool", utf8: "String", string: "String", hex: "Vec<u8>" }[
             node.id

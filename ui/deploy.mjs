@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { listing, serviceModules } from "./publish.mjs";
 import { spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 
@@ -39,8 +40,45 @@ function proxyUrl(value) {
   return value;
 }
 
+// Match psibase::app_deploy::deployed_code_hash. Files reads the original
+// Wasm and stores code_not_compressed, a complete Brotli stream with 64 KiB
+// literal blocks. Hash each header and slice directly, with no extra module.
+export function deployedCodeHash(wasm) {
+  const hash = createHash("sha256");
+  const header = Buffer.alloc(3);
+  for (let offset = 0; offset < wasm.length; offset += 65536) {
+    const piece = wasm.subarray(offset, offset + 65536);
+    // The first block follows the zero bit selecting the stream's window.
+    const shift = offset === 0 ? 4 : 3;
+    header.writeUIntLE((65536 + piece.length - 1) << shift, 0, 3);
+    hash.update(header).update(piece);
+  }
+  return hash.update(Uint8Array.of(wasm.length ? 3 : 6)).digest("hex");
+}
+
+// CIDv1, dag-pb, sha2-256, 32 digest bytes. Reject noncanonical padding.
+// setEntry receives only the digest. The optimistic guard takes the full CID.
+function folderHash(cid) {
+  check(typeof cid === "string" && /^bafybei[a-h][a-z2-7]{50}[aeimquy4]$/.test(cid),
+    "Files did not report the local folder CID. No release was requested.");
+  const bytes = Buffer.alloc(36);
+  let bits = 0, pending = 0, at = 0;
+  for (const c of cid.slice(1)) {
+    pending = (pending << 5) | "abcdefghijklmnopqrstuvwxyz234567".indexOf(c);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes[at++] = pending >>> bits;
+    }
+  }
+  const digest = bytes.subarray(4);
+  check(digest.some(Boolean), "A zero entry would unpublish this account.");
+  return digest.toString("hex");
+}
+
 async function inspect(root, account) {
   const files = new Set();
+  const digests = new Map();
   let bytes = 0;
   async function walk(path, prefix) {
     for (const name of await readdir(path)) {
@@ -57,8 +95,14 @@ async function inspect(root, account) {
       check(!name.startsWith("."), "Remove hidden files before deploying.");
       if (stat.isDirectory()) await walk(file, prefix + name + "/");
       else {
-        files.add(prefix + name);
+        const path = prefix + name;
+        files.add(path);
         bytes += stat.size;
+        // A same-length edit of any file can change a release, including
+        // a site asset outside the service metadata. Bound working memory.
+        const hash = createHash("sha256");
+        for await (const chunk of createReadStream(file)) hash.update(chunk);
+        digests.set(path, hash.digest("hex"));
       }
     }
   }
@@ -99,13 +143,13 @@ async function inspect(root, account) {
     if (path === "psibase.json" || path === "profile.json" || path === "server" || path.startsWith("server/"))
       meta.set(path, await readFile(join(root, path)));
   const modules = serviceModules(meta, account).map(({ wasm, ...part }) => ({
-    ...part, codeHash: createHash("sha256").update(wasm).digest("hex"),
+    ...part, codeHash: deployedCodeHash(wasm),
   }));
-  return { files: files.size, bytes, modules, meta };
+  return { files: files.size, bytes, modules, meta, digests };
 }
 
 export function installationActions(account, folder, expected, modules) {
-  if (!modules.length) return [];
+  const hash = folderHash(expected);
   const actions = [];
   const add = (service, method, data, sender = account) =>
     actions.push({ sender, service, method, data });
@@ -117,10 +161,24 @@ export function installationActions(account, folder, expected, modules) {
   }
   for (const { target, codeHash } of modules)
     add("setcode", "authCode", { service: target, codeHash, vmType: 0, vmVersion: 0 });
-  add("ipfs", "deploy", { folder, code: modules.map(({sub, name}) => ({sub, name})), site: false });
-  for (const { target, source } of modules)
-    add("packages", "setSchema", { schema: JSON.parse(source) }, target);
-  add("appstore", "install", { folder, expected, schemas: modules.map(m => m.source) });
+  if (modules.length)
+    add("ipfs", "deploy", { folder, code: modules.map(({ sub, name }) => ({ sub, name })), site: false });
+  for (const { target, source, sub } of modules) {
+    const data = { schema: JSON.parse(source) };
+    if (sub === 0) add("packages", "setSchema", data);
+    else {
+      // psibase push packs this nested PrettyAction using the registered
+      // packages schema. Only the owner signs the outer transaction.
+      add("auth-delg", "actAs", {
+        account: target,
+        actions: [{ sender: target, service: "packages", method: "setSchema", data }],
+      });
+    }
+  }
+  add("setcode", "setEntry", { account, kind: 1, hash });
+  add("ipfs", "setPathIf", { path: folder, id: expected, was: expected });
+  add("ipfs", "deploy", { folder, code: [], site: true });
+  add("ipfs", "followEntry", { account });
   return actions;
 }
 
@@ -143,8 +201,8 @@ function run(program, step, args, input) {
       child.once("close", (code) => {
         if (code === 0) return done(text);
         const reason =
-          step === "appstore.release"
-            ? " The upload remains staged. Check Files permission and the installed App Store version."
+          step === "atomic publication"
+            ? " The upload remains staged. Check the release folder, account permissions and installed services."
             : "";
         fail(new Error(step + " failed (exit " + code + ")." + reason));
       });
@@ -166,10 +224,10 @@ function stagedCid(output, root, { files, bytes, account, folder }) {
   const first = lines[0];
   const cid = first.slice(prefix.length);
   check(
-    first.startsWith(prefix) &&
-      /^bafybei[a-h][a-z2-7]{50}[aeimquy4]$/.test(cid),
+    first.startsWith(prefix),
     "Files did not report the local folder CID. No release was requested.",
   );
+  folderHash(cid);
   const dest = account + folder;
   check(
     lines.at(-1) === "Uploaded. " + dest + " is now folder " + cid ||
@@ -206,6 +264,7 @@ export async function deploy(
     "Choose the app's primary account explicitly.",
   );
   check(typeof dryRun === "boolean", "dryRun must be a boolean.");
+  check(typeof list === "boolean", "list must be a boolean.");
   const root = resolve(dir);
   folder ??= basename(root);
   check(
@@ -239,18 +298,25 @@ export async function deploy(
     );
     args.push("--sign", path);
   }
-  const { modules, meta, ...totals } = await inspect(root, account);
+  const { modules, meta, digests, ...totals } = await inspect(root, account);
   const report = {
     dryRun,
     account,
     folder,
-    steps: ["upload", ...(modules.length ? ["appstore.install"] : []), "appstore.release"],
+    steps: [
+      "upload",
+      ...(modules.length === 2 ? ["accounts.preapproveAcc", "auth-delg.newAccount", "http.registerServer"] : []),
+      ...modules.map(() => "setcode.authCode"),
+      ...(modules.length ? ["ipfs.deploy", "packages.setSchema"] : []),
+      ...(modules.length === 2 ? ["auth-delg.actAs"] : []),
+      "setcode.setEntry", "ipfs.setPathIf", "ipfs.deploy", "ipfs.followEntry",
+    ],
     ...(modules.length && {
       services: modules.map(({ target, codeHash }) => ({ account: target, codeHash })),
     }),
     scope: dryRun
       ? modules.length ? "Local service, schema and site checks only. No upload or signature." : "Local site checks only. No CID, permissions, network or signing checks."
-      : "Site staged in Files and released through App Store.",
+      : "Staged in Files and published in one owner-signed transaction.",
     ...totals,
   };
   let card;
@@ -279,20 +345,12 @@ export async function deploy(
   const cid = stagedCid(upload, root, report);
   const again = await inspect(root, account);
   check(again.files === totals.files && again.bytes === totals.bytes &&
-    again.meta.size === meta.size && [...meta].every(([path, bytes]) => again.meta.get(path)?.equals(bytes)),
+    [...digests].every(([path, hash]) => again.digests.get(path) === hash) &&
+    [...meta].every(([path, bytes]) => again.meta.get(path)?.equals(bytes)),
     "The release changed during upload. No installation was requested.");
   await beforeRelease?.();
-  const action = {
-    sender: account,
-    service: "appstore",
-    method: "release",
-    data: { folder, expected: cid },
-  };
-  await run(
-    psibase,
-    "appstore.release",
-    ["push", ...args, "-"],
-    JSON.stringify([...installationActions(account, folder, cid, modules), action, ...(card ? [card] : [])]),
-  );
+  const actions = installationActions(account, folder, cid, modules);
+  if (card) actions.push(card);
+  await run(psibase, "atomic publication", ["push", ...args, "-"], JSON.stringify(actions));
   return { ...report, cid };
 }

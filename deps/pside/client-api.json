@@ -321,7 +321,7 @@
         }
       ],
       "result": "String",
-      "description": "Ask App Store to activate this exact build. Answer its CID on receipt."
+      "description": "Ask Accounts to review and activate this exact build. Answer its CID on receipt."
     },
     {
       "interface": "pside",
@@ -349,7 +349,7 @@
         }
       ],
       "result": "String",
-      "description": "Ask App Store to publish a site and create or refresh its public card."
+      "description": "Publish a site and create or refresh its public card."
     }
   ],
   "types": [

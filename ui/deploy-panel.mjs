@@ -239,14 +239,14 @@ export function deployment({
         " and rebuild before publishing. Your listing name stays the same.";
       $("rebind").hidden = false;
     } else {
-      message =
-        "The App Store will publish all files, including source, and replace any live app at @" +
-        selected +
-        ". " +
-        (modules.length ? "This installs on-chain code and schemas for " +
-          modules.map(m => "@" + m.target).join(" and ") +
-          (modules.length === 2 ? ". The +1 account must belong to this app and will be created if needed to serve queries. " : ". ") : "") +
-        "Check for secrets before signing.";
+      const targets = modules.map(m => "@" + m.target).join(" and ");
+      const code = modules.length ? "This replaces code for " + targets + ". " : "";
+      const setup = modules.length === 2 && !state.local
+        ? "Home requires an existing +1 query account and HTTP route. Use the native deploy command for initial setup or to register package schemas. "
+        : "";
+      const approvals = state.local ? "" : "Review Accounts, Files and App Store when prompted. ";
+      message = "Publish the full release, including source, at @" + selected + ". " +
+        code + setup + approvals + "The site and listing change together. Check for secrets before signing.";
       $("confirm").hidden = false;
       $("confirmLabel").hidden = !state.local;
       $("match").required = !!state.local;

@@ -90,8 +90,8 @@ export function browserUploadIssue(files) {
 }
 
 // Pin every call to the chosen principal and snapshot. Files computes the
-// folder CID independently. The Store approves publication and listing as
-// one transaction. A partial upload never switches the current site.
+// folder CID independently. Each participant reviews its own actions before
+// the plugin opens one shared transaction. A partial upload never switches the current site.
 export async function publishWithHome(
   plugin,
   result,
@@ -130,8 +130,8 @@ export async function publishWithHome(
   if (hash !== (await fingerprint(files))) throw Error("The release changed. Review it again.");
   check();
   progress(files.has("server/service.wasm")
-    ? "Review the service code, schemas and listing in the App Store…"
-    : "Approve the listing and site in the App Store…");
+    ? "Review the code in Accounts, the folder in Files and the listing in App Store…"
+    : "Review the page entry in Accounts, the folder in Files and the listing in App Store…");
   const cid = await plugin.callAs(account, "publishListing", {
     account,
     name,
@@ -139,7 +139,7 @@ export async function publishWithHome(
   });
   if (!cid || typeof cid !== "string")
     throw Error(
-      "The App Store did not return a release receipt. Check the listing before trying again.",
+      "No release receipt was returned. Check the listing before trying again.",
     );
   return { cid, folder: "/apps/pside/" + name };
 }

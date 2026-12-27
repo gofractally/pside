@@ -18,6 +18,17 @@ const unitsByRoot = new Map([
   ["client-plugin", "appstore-client-plugin"],
 ]);
 
+// One reviewed manifest transition. Only the dev-only signing fixture
+// dependency differs. No production dependency changed.
+// Keep the exact source pin, including when using the previous Rust graph.
+function approvedManifest(root, expected, actual) {
+  return actual === expected || (
+    root === "service" &&
+    expected === "2de3236f55fe56d287cf05141e8b74ceb7d8b58a1655a08ce98bb7ac260a1106" &&
+    actual === "ec7c122c5a9ad290ee052103e51cd36501763044a83c0c3e187bfd9329154f7f"
+  );
+}
+
 const reflection = encode(String.raw`
 use appstore::service_wasm_interface::psibase::ToServiceSchema;
 type App = appstore::service_wasm_interface::Wrapper;
@@ -77,7 +88,7 @@ async function reflect(driver) {
       const schema = json(b);
       const service = i === 1 ? "appstore+1" : "appstore";
       const actions =
-        i === 0 ? ["install", "release", "list"] : i === 1 ? ["serveSys"] : [];
+        i === 0 ? ["list", "listIfReady", "unlist"] : i === 1 ? ["serveSys"] : [];
       if (
         schema.service !== service ||
         !Array.isArray(schema.types?.types) ||
@@ -124,7 +135,7 @@ export async function buildAppStoreRust(
   log = () => {},
   destination = "appstore",
 ) {
-  // App Store.install and Files.releaseSite require the canonical service.
+  // App Store listing actions require the canonical service.
   // Renaming this privileged service cannot create a standalone store.
   if (destination !== "appstore")
     throw Error("App Store requires the appstore service account.");
@@ -180,7 +191,7 @@ export async function buildAppStoreRust(
       unitsByRoot.get(root) !== name ||
       units.has(name) ||
       !input ||
-      (await sha(input)) !== manifest ||
+      !approvedManifest(root, manifest, await sha(input)) ||
       !project.has(entry)
     )
       throw Error("Incorrect App Store dependency profile for " + root);

@@ -26,11 +26,16 @@ struct Host {
     approvals: Vec<(u64, String, String)>,
     cards: Vec<(u64, String, String, appstore_client_api::Listing)>,
     profile: Option<Vec<u8>>,
+    staged: std::collections::BTreeMap<String, Vec<u8>>,
+    plans: Vec<accounts_client_api::PublishPlan>,
     denied: bool,
     store_error: Option<String>,
     conflict: bool,
+    preflight: Vec<String>,
     opened: usize,
     dropped: usize,
+    activated: usize,
+    refuse_list: bool,
     submitted: usize,
     suggested: Vec<String>,
     cancel: bool,
@@ -126,8 +131,11 @@ impl Host {
                     }
                     ("ipfs", "app_read") => {
                         let (path,): (String,) = from_pssz(&e.body).unwrap();
-                        assert_eq!(path, format!("{NAME}/profile.json"));
-                        to_pssz(&self.profile)
+                        if path == format!("{NAME}/profile.json") {
+                            to_pssz(&self.profile)
+                        } else {
+                            to_pssz(&self.staged.get(&path).cloned())
+                        }
                     }
                     ("ipfs", "app_folder") => {
                         let (name,): (String,) = from_pssz(&e.body).unwrap();
@@ -135,19 +143,81 @@ impl Host {
                         to_pssz(&self.folder)
                     }
                     (HOST, "tx_open") => {
+                        assert!(
+                            self.preflight == ["accounts", "ipfs"]
+                                || self.preflight == ["accounts", "ipfs", "appstore"]
+                        );
                         self.opened += 1;
                         to_pssz(&44u64)
                     }
-                    ("appstore", method @ ("request_release" | "request_listing")) => {
-                        if method == "request_listing" {
-                            self.cards.push(from_pssz(&e.body).unwrap());
-                        } else {
-                            self.approvals.push(from_pssz(&e.body).unwrap());
-                        }
-                        if let Some(why) = &self.store_error {
+                    ("accounts", "publish_into") => {
+                        let (tx, plan): (Option<u64>, accounts_client_api::PublishPlan) =
+                            from_pssz(&e.body).unwrap();
+                        assert_eq!(plan.account, "alice");
+                        assert_eq!(plan.name, NAME);
+                        assert_eq!(plan.folder_id, self.folder.as_ref().unwrap().id);
+                        if let Some(tx) = tx {
+                            assert_eq!(tx, 44);
+                            self.plans.push(plan.clone());
+                            self.approvals.push((
+                                tx,
+                                plan.name,
+                                Cid::from_bytes(&plan.folder_id).unwrap().to_string(),
+                            ));
+                            vec![]
+                        } else if let Some(why) = &self.store_error {
                             status = ERROR;
                             to_pssz(why)
                         } else {
+                            self.preflight = vec!["accounts".into()];
+                            vec![]
+                        }
+                    }
+                    ("ipfs", "app_publish_into") => {
+                        let (tx, account, name, id, count): (
+                            Option<u64>,
+                            String,
+                            String,
+                            [u8; 36],
+                            u8,
+                        ) = from_pssz(&e.body).unwrap();
+                        assert_eq!(account, "alice");
+                        assert_eq!(id, self.folder.as_ref().unwrap().id);
+                        if let Some(tx) = tx {
+                            assert_eq!(
+                                self.approvals.last(),
+                                Some(&(tx, name, Cid::from_bytes(&id).unwrap().to_string()))
+                            );
+                            assert_eq!(self.plans.last().unwrap().code.len(), count as usize);
+                            self.activated += 1;
+                        } else {
+                            assert_eq!(self.preflight, ["accounts"]);
+                            self.preflight.push("ipfs".into());
+                        }
+                        vec![]
+                    }
+                    ("appstore", "list_into") => {
+                        let (tx, account, id, listing): (
+                            Option<u64>,
+                            String,
+                            [u8; 36],
+                            appstore_client_api::Listing,
+                        ) = from_pssz(&e.body).unwrap();
+                        assert_eq!(account, "alice");
+                        assert_eq!(id, self.folder.as_ref().unwrap().id);
+                        if let Some(tx) = tx {
+                            assert_eq!(self.activated, self.cards.len() + 1);
+                            let (_, name, cid) = self.approvals.last().unwrap();
+                            self.cards.push((tx, name.clone(), cid.clone(), listing));
+                            if self.refuse_list {
+                                status = ERROR;
+                                to_pssz(&"invalid listing".to_string())
+                            } else {
+                                vec![]
+                            }
+                        } else {
+                            assert_eq!(self.preflight, ["accounts", "ipfs"]);
+                            self.preflight.push("appstore".into());
                             vec![]
                         }
                     }
@@ -158,6 +228,7 @@ impl Host {
                         to_pssz(&Applied {
                             id: "applied".into(),
                             block: None,
+                            ..Default::default()
                         })
                     }
                     (HOST, "tx_drop") => {
@@ -358,17 +429,17 @@ fn missing_incomplete_or_modified_folders_never_open_a_transaction() {
 }
 
 #[test]
-fn refusals_drop_the_transaction_and_preserve_the_owners_message() {
+fn pending_or_declined_decisions_do_not_open_a_transaction() {
     let mut h = Host::new();
     h.assemble();
     for why in [
-        "needs-user: appstore request1: Review release",
+        "needs-user: accounts request1: Review release",
         "declined: No",
     ] {
         h.store_error = Some(why.into());
         assert_eq!(h.publish().unwrap_err(), why);
     }
-    assert_eq!((h.opened, h.submitted, h.dropped), (2, 0, 2));
+    assert_eq!((h.opened, h.submitted, h.dropped), (0, 0, 0));
 }
 
 fn project_request(name: &str, template: Option<&str>) -> Vec<u8> {
@@ -579,14 +650,20 @@ fn publication_matches_the_profile_in_the_exact_staged_release() {
     assert!(publish(&mut h, "Seats")
         .unwrap_err()
         .contains("owner refused"));
-    assert_eq!((h.opened, h.submitted, h.dropped), (1, 0, 1));
+    assert_eq!((h.opened, h.submitted, h.dropped), (0, 0, 0));
     h.store_error = None;
+    h.refuse_list = true;
+    assert!(publish(&mut h, "Seats")
+        .unwrap_err()
+        .contains("invalid listing"));
+    assert_eq!((h.opened, h.submitted, h.dropped), (1, 0, 1));
+    h.refuse_list = false;
     assert_eq!(
         from_pssz::<String>(&publish(&mut h, "Seats").unwrap()).unwrap(),
         cid.to_string()
     );
     assert_eq!((h.opened, h.submitted, h.dropped), (2, 1, 1));
-    assert!(h.approvals.is_empty());
+    assert_eq!(h.approvals.len(), 2);
     assert_eq!(
         h.cards[1],
         (
@@ -600,4 +677,76 @@ fn publication_matches_the_profile_in_the_exact_staged_release() {
             }
         )
     );
+}
+
+#[test]
+fn service_and_query_use_stored_code_hashes_and_typed_schemas_from_the_reviewed_snapshot() {
+    use psibase::{AccountNumber, Subaccount, ToServiceSchema};
+    let mut h = Host::new();
+    let owner = AccountNumber::from_exact("alice").unwrap();
+    let mut release = vec![
+        (
+            "psibase.json".to_string(),
+            br#"{"account":"alice","code":{"server/service.wasm":"","server/query.wasm":"+1"}}"#
+                .to_vec(),
+        ),
+        ("site/index.html".into(), INDEX.to_vec()),
+    ];
+    let mut hashes = vec![];
+    let mut schemas = vec![];
+    for (i, role) in ["service", "query"].into_iter().enumerate() {
+        let mut wasm = b"\0asm\x01\0\0\0\0\x02\x01".to_vec();
+        wasm.push(b'a' + i as u8);
+        let hash = psibase::app_deploy::deployed_code_hash(&wasm);
+        assert_ne!(hash, ipfs_core::sha256(&wasm));
+        hashes.push(hash);
+        release.push((format!("server/{role}.wasm"), wasm));
+        let mut schema = psibase::services::http_server::Wrapper::schema();
+        schema.service = owner.with_subaccount(Subaccount(i as u8));
+        let f = schema.actions.pop_first().unwrap().1;
+        schema.actions.clear();
+        schema
+            .actions
+            .insert(if i == 0 { "run" } else { "serveSys" }.into(), f);
+        schemas.push(to_pssz(&schema));
+        release.push((
+            format!("server/{role}.schema.json"),
+            serde_json::to_vec(&schema).unwrap(),
+        ));
+    }
+    let total = release.iter().map(|(_, data)| data.len() as u64).sum();
+    let mut files = vec![];
+    for (path, data) in release {
+        h.call(
+            VIEW,
+            "pside",
+            "stage",
+            stage("alice", NAME, &path, &data, total),
+        )
+        .unwrap();
+        files.push((path.clone(), Cid::of_chunk(&data), data.len() as u64));
+        h.staged.insert(format!("{NAME}/{path}"), data);
+    }
+    let cid = ipfs_core::build_folders(&files, &[])
+        .unwrap()
+        .pop()
+        .unwrap()
+        .cid;
+    h.folder = Some(Folder {
+        id: cid.to_bytes(),
+        entries: vec![],
+    });
+    let module = format!("{NAME}/server/query.wasm");
+    h.staged.get_mut(&module).unwrap()[8] ^= 1;
+    assert!(h.publish().unwrap_err().contains("module changed"));
+    assert_eq!(h.opened, 0);
+    h.staged.get_mut(&module).unwrap()[8] ^= 1;
+    assert_eq!(
+        from_pssz::<String>(&h.publish().unwrap()).unwrap(),
+        cid.to_string()
+    );
+    assert_eq!(h.plans.len(), 1);
+    assert_eq!(h.plans[0].code, hashes);
+    assert_eq!(h.plans[0].schemas, schemas);
+    assert_eq!((h.opened, h.activated, h.submitted), (1, 1, 1));
 }

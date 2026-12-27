@@ -1,4 +1,4 @@
-//! PsiDE has no service. Files owns staging, and App Store owns publication.
+//! PsiDE has no service. Files stages the content. Accounts reviews a single atomic publication.
 #[path = "../../starter_names.rs"]
 mod starter_names;
 
@@ -54,9 +54,9 @@ mod commands {
             /// Store one assembled file, relative to the release root. Total is
             /// the byte count for the complete build. Stage the files in sequence.
             fn stage(account: String, name: String, path: String, bytes: Vec<u8>, total: u64);
-            /// Ask App Store to activate this exact build. Answer its CID on receipt.
+            /// Ask Accounts to review and activate this exact build. Answer its CID on receipt.
             fn publish(account: String, name: String) -> String;
-            /// Ask App Store to publish a site and create or refresh its public card.
+            /// Publish a site and create or refresh its public card.
             #[allow(non_snake_case)]
             fn publishListing(account: String, name: String, title: String, summary: String, category: String) -> String;
         }
@@ -89,7 +89,10 @@ fn check_target(account: &str, name: &str) -> Result<()> {
             "Sign in as the target app account.",
         ));
     }
-    if psibase::services::ipfs::release_path(&format!("/apps/pside/{name}")).is_none()
+    if ipfs_core::name_fault(name).is_some()
+        || name.starts_with('.')
+        || name.contains(['/', '\\', ':'])
+        || name.trim() != name
         || name.ends_with(ipfs_core::BR_ENDING)
     {
         return Err(Error::new("Choose a single release folder name."));
@@ -124,8 +127,11 @@ fn check_file(account: &str, path: &str, bytes: &[u8], total: u64) -> Result<()>
             "server/service.wasm" | "server/query.wasm"
                 if bytes.starts_with(b"\0asm\x01\0\0\0") => {}
             "server/service.schema.json" | "server/query.schema.json" => {
-                let schema: psibase::ServiceSchema = serde_json::from_slice(bytes)
-                    .map_err(|_| Error::new("Invalid service schema."))?;
+                let schema: psibase::ServiceSchema = psio::from_ijson(
+                    std::str::from_utf8(bytes)
+                        .map_err(|_| Error::new("Invalid service schema."))?,
+                )
+                .map_err(|_| Error::new("Invalid service schema."))?;
                 let target = psibase::AccountNumber::from_exact(account)
                     .map_err(|_| Error::new("Invalid account."))?
                     .with_subaccount(psibase::Subaccount(path.contains("query") as u8));
@@ -439,14 +445,14 @@ impl ApiHandler for PsiDE {
 
 // Each read is bound to this device's reviewed build. A different folder
 // during staging, approval or after a retry cannot substitute its contents.
-async fn installation(build: &Build) -> Result<Option<appstore_client_api::Modules>> {
+async fn installation(build: &Build) -> Result<(Vec<[u8; 32]>, Vec<Vec<u8>>)> {
     let n = build
         .files
         .iter()
         .filter(|f| f.path.starts_with("server/"))
         .count();
     if n == 0 {
-        return Ok(None);
+        return Ok((Vec::new(), Vec::new()));
     }
     if n != 2 && n != 4 {
         return Err(Error::new("Incomplete service files."));
@@ -469,21 +475,33 @@ async fn installation(build: &Build) -> Result<Option<appstore_client_api::Modul
     let manifest: serde_json::Value =
         serde_json::from_str(&read(build, file("psibase.json")?).await?)
             .map_err(|_| Error::new("Invalid psibase.json."))?;
-    if manifest["code"].as_object().map(|code| code.len()) != Some(n / 2) {
+    if manifest["account"].as_str() != Some(build.account.as_str())
+        || manifest["code"].as_object().map(|code| code.len()) != Some(n / 2)
+    {
         return Err(Error::new("Service files differ from psibase.json."));
     }
-    let mut modules = appstore_client_api::Modules::default();
+    let mut hashes = Vec::new();
+    let mut schemas = Vec::new();
     for role in ["service", "query"].into_iter().take(n / 2) {
         let path = format!("server/{role}.wasm");
         if manifest["code"][&path].as_str() != Some(if role == "service" { "" } else { "+1" }) {
             return Err(Error::new("Invalid service mapping."));
         }
-        modules.hashes.push(file(&path)?.digest);
-        modules
-            .schemas
-            .push(read(build, file(&format!("server/{role}.schema.json"))?).await?);
+        // The Files deployment stores a complete Brotli stream. Authorize
+        // precisely those bytes, never the raw Wasm file digest.
+        let wasm = file(&path)?;
+        let bytes = files()
+            .app_read(format!("{}/{}", build.name, path))
+            .await?
+            .filter(|data| ipfs_core::sha256(data) == wasm.digest)
+            .ok_or_else(|| Error::new("The staged module changed."))?;
+        hashes.push(psibase::app_deploy::deployed_code_hash(&bytes));
+        let text = read(build, file(&format!("server/{role}.schema.json"))?).await?;
+        let schema: psibase::ServiceSchema =
+            psio::from_ijson(&text).map_err(|_| Error::new("Invalid service schema."))?;
+        schemas.push(psio::to_pssz(&schema));
     }
-    Ok(Some(modules))
+    Ok((hashes, schemas))
 }
 
 async fn activate(account: String, name: String, listing: Option<Listing>) -> Result<String> {
@@ -529,24 +547,52 @@ async fn activate(account: String, name: String, listing: Option<Listing>) -> Re
             ));
         }
     }
-    let modules = installation(&build).await?;
+    let (code, schemas) = installation(&build).await?;
     let cid = expected.to_string();
-    let tx = host::open_transaction().await?;
-    let store = appstore_client_api::api::Proxy(Remote::new("appstore"));
-    let decision = if let Some(modules) = modules {
-        store
-            .request_install(tx.handle(), name, cid.clone(), listing, modules)
-            .await
-    } else {
-        match listing {
-            Some(card) => {
-                store
-                    .request_listing(tx.handle(), name, cid.clone(), card)
-                    .await
-            }
-            None => store.request_release(tx.handle(), name, cid.clone()).await,
-        }
+    let plan = accounts_client_api::PublishPlan {
+        account: account.clone(),
+        name: name.clone(),
+        folder_id: expected.to_bytes(),
+        code,
+        schemas,
+        listing: listing
+            .as_ref()
+            .map(|l| accounts_client_api::PublicationCard {
+                title: l.title.clone(),
+                summary: l.summary.clone(),
+                category: l.category.clone(),
+            }),
     };
+    // An unanswered prompt cannot leave an open handle or consume an
+    // earlier participant's decision. Check every participant first, then
+    // present the same immutable release to each plugin with one handle.
+    async fn participants(
+        handle: Option<u64>,
+        plan: &accounts_client_api::PublishPlan,
+        listing: &Option<Listing>,
+    ) -> Result<()> {
+        accounts_client_api::api::Proxy(Remote::new("accounts"))
+            .publish_into(handle, plan.clone())
+            .await?;
+        files()
+            .app_publish_into(
+                handle,
+                plan.account.clone(),
+                plan.name.clone(),
+                plan.folder_id,
+                plan.code.len() as u8,
+            )
+            .await?;
+        if let Some(card) = listing {
+            appstore_client_api::api::Proxy(Remote::new("appstore"))
+                .list_into(handle, plan.account.clone(), plan.folder_id, card.clone())
+                .await?;
+        }
+        Ok(())
+    }
+    participants(None, &plan, &listing).await?;
+    let tx = host::open_transaction().await?;
+    let decision = participants(Some(tx.handle()), &plan, &listing).await;
     if let Err(error) = decision {
         let _ = tx.drop().await;
         return Err(error);

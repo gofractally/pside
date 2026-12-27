@@ -24,7 +24,7 @@ Choose Verify to inspect a release ZIP, a local build or a readable App Store fo
 
 ## Review before publishing
 
-A release includes the project source. Check it for private information before sharing. Choose Deploy to pick an account or create one in Home. Review the listing and approve the site and card together in the App Store. Deploy again after editing to update the same listing. Chain services require separate installation.
+A release includes the project source. Check it for private information before sharing. Choose Deploy to pick an account or create one in Home. Review the page entry and code in Accounts, the staged folder in Files and the listing in App Store. PsiDE publishes them together in one transaction. A failed listing leaves the previous release active. Review each update again.
 
 ## Reproduce this release
 

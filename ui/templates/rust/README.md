@@ -43,4 +43,4 @@ clpsi pside verify ../__ACCOUNT__-release --sdk "$PSIDE" --report json
 
 Open PsiDE in Home, select **Deploy** and confirm the app account. The first time, Files suggests enough storage for about three similar releases. You can adjust the amount. PsiDE keeps earlier releases in your Files folder. To increase the allowance later, open **Files → Apps → PsiDE**.
 
-Check the folder, content ID, app name, summary and category on the App Store approval page. **Publish and list** activates the site and creates or updates its public listing in one transaction. The site includes the complete source snapshot. Remove secrets before publishing.
+Review the page entry in Accounts, the exact folder in Files and the listing in App Store. PsiDE activates the release and updates its public listing in one transaction. The site includes the complete source snapshot. Remove secrets before publishing.

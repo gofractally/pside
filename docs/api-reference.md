@@ -311,7 +311,7 @@ For two files of 3,120 and 4,096 bytes, pass total 7216 on both calls.
 
 `publish(account: String, name: String) → String`
 
-Ask App Store to activate the exact staged folder without supplying a new listing card. The folder CID must match the local build. Service modules require installation review.
+Publish the exact staged folder without changing its listing. Accounts reviews the code and site entry. Files checks the folder CID against the build, activates the site and retains it in the same transaction.
 
 - **account**  Target app account, which must match the signed-in Home account.
 - **name**  Exact release folder name used when staging this build on this device.
@@ -326,7 +326,7 @@ Ask App Store to activate the exact staged folder without supplying a new listin
 
 `publishListing(account: String, name: String, title: String, summary: String, category: String) → String`
 
-Ask App Store to activate a staged build and create or refresh its public listing. The card must match the staged profile.json. App Store reviews any included service installation.
+Publish a staged build and its listing in one transaction. Accounts reviews the code and site entry, Files activates and retains the site, and App Store reviews the card. Its fields must match the staged profile.json. A rejected listing rolls back the transaction.
 
 - **account**  Target app account, which must match the signed-in Home account.
 - **name**  Exact release folder name used when staging this build on this device.

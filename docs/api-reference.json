@@ -3,7 +3,7 @@
   "version": 1,
   "schemas": {
     "schema/client-api.json": {
-      "sha256": "2a8ddb2f85d85e1993a67598eef25d200dc92ead665afcb427e3102e24694d0e",
+      "sha256": "ea92760b7c61a63111d909e77b28df9cf5cd3d152396b551513e05709b8f9afd",
       "entries": {
         "Client/pside/ai_status": {
           "description": "Read models already shared with PsiDE through the AI app without opening a permission prompt.",
@@ -187,7 +187,7 @@
           "example": "For two files of 3,120 and 4,096 bytes, pass total 7216 on both calls."
         },
         "Client/pside/publish": {
-          "description": "Ask App Store to activate the exact staged folder without supplying a new listing card. The folder CID must match the local build. Service modules require installation review.",
+          "description": "Publish the exact staged folder without changing its listing. Accounts reviews the code and site entry. Files checks the folder CID against the build, activates the site and retains it in the same transaction.",
           "params": {
             "account": "Target app account, which must match the signed-in Home account.",
             "name": "Exact release folder name used when staging this build on this device."
@@ -196,7 +196,7 @@
           "example": "{\"account\":\"demo\",\"name\":\"demo-v2\"}"
         },
         "Client/pside/publishListing": {
-          "description": "Ask App Store to activate a staged build and create or refresh its public listing. The card must match the staged profile.json. App Store reviews any included service installation.",
+          "description": "Publish a staged build and its listing in one transaction. Accounts reviews the code and site entry, Files activates and retains the site, and App Store reviews the card. Its fields must match the staged profile.json. A rejected listing rolls back the transaction.",
           "params": {
             "account": "Target app account, which must match the signed-in Home account.",
             "name": "Exact release folder name used when staging this build on this device.",
@@ -244,7 +244,7 @@
     }
   },
   "files": {
-    "schema/client-api.json": "2a8ddb2f85d85e1993a67598eef25d200dc92ead665afcb427e3102e24694d0e",
+    "schema/client-api.json": "ea92760b7c61a63111d909e77b28df9cf5cd3d152396b551513e05709b8f9afd",
     "schema/live.bin": "38dbde154447c314480104de456330266a1d3a8cc0c019f696116411d5c4b4b4",
     "schema/live.graphql": "b0c98d41d1dcf1237e0b868d401e164c1bf0fffa62465184a4f8fa2015b7d6d4",
     "schema/client.json": "b4c174ea21d44ce62af1139cabbe74698474d18e98bcb5bbaca7ff7d146028a2"

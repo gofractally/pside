@@ -31,6 +31,12 @@ export function clientTypes(schema) {
     const type = raw.trim();
     if (primitive.has(type)) return primitive.get(type);
     if (types.has(type)) return types.get(type);
+    const fixed = /^\[(.+);\s*(0|[1-9][0-9]*)\]$/.exec(type);
+    if (fixed && Number.isSafeInteger(Number(fixed[2]))) {
+      const item = wire(fixed[1],depth+1);
+      const data = fixed[1] === "u8" ? "(Uint8Array | number[])" : "Array<"+item+">";
+      return data+" & { readonly length: "+fixed[2]+" }";
+    }
     const container = /^(Option|Vec)<(.+)>$/.exec(type);
     if (container) {
       const inner=wire(container[2],depth+1);

@@ -15,10 +15,13 @@
       "reason": "Use a model you connect in AI for approved assistant requests."
     },
     "ipfs": {
-      "reason": "Store the reviewed release in your Files."
+      "reason": "Store the release in Files and approve making the exact staged folder active."
     },
     "appstore": {
-      "reason": "Approve the exact release before making it live."
+      "reason": "Approve the listing for this release in the same transaction."
+    },
+    "accounts": {
+      "reason": "Review the staged folder, page entry and exact code hashes before publishing."
     }
   }
 }
