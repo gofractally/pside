@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import process from "node:process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -58,4 +58,15 @@ test("test discovery and execution see the same digest-checked runtime Wasm", as
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the bundled Tickets scenario reproduces the installed native reference", async () => {
+  const sdk = process.env.PSIDE_SDK;
+  if (!sdk) throw Error("Set PSIDE_SDK to the installed PsiDE kit.");
+  const script = readFileSync(new URL("../ui/examples/tickets/tests/chain.json", import.meta.url), "utf8");
+  const { execute } = await import(pathToFileURL(resolve(sdk, "sdk/test-chain.mjs")).href);
+  const result = await execute(script);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.nativeParity, true);
+  assert.equal(result.results.length, JSON.parse(script).steps.length);
 });

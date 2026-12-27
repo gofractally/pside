@@ -28,7 +28,7 @@ declare module "node:fs" {
   export function mkdtempSync(prefix: string): string;
   export function mkdirSync(path: string, options: { recursive: true }): string | undefined;
   export function readdirSync(path: string, options: { recursive: boolean }): string[];
-  export function readFileSync(path: string, encoding: "utf8"): string;
+  export function readFileSync(path: string | URL, encoding: "utf8"): string;
   export function writeFileSync(path: string, data: string | Uint8Array): void;
   export function rmSync(path: string, options?: { recursive: boolean; force: boolean }): void;
   export function symlinkSync(target: string, path: string): void;
