@@ -32,6 +32,18 @@ The existing Home signing policy restricts delegation and package registration t
 
 The native deployment tool stages the files, rechecks the build, and sends a single owner-authorized `psibase push` with the activation and optional listing. It can include account provisioning, route registration and schema updates. This is a different signing path from Home. Neither path uses the retired App Store install or release methods.
 
+### Rust service units
+
+For a `units-v1` project, use the matching native editor kit with an existing primary account. Check the service targets and stored code hashes before adding `--apply`. Add `--list` only to update the listing.
+
+```sh
+clpsi pside deploy ./release --sdk /path/to/ide --node https://your.network --account myapp
+```
+
+PsiDE checks each declared service and optional query against the embedded schema and its matching file in `schema/`. It stages `server/myapp.wasm` and, where present, `server/myapp+1.wasm` with `psibase files upload --objective`. The resulting folder retains the same bytes and paths as the verified build. Activation provisions the delegated query account when required, registers the declared HTTP route, authorizes the exact stored code and registers both schemas. Missing contracts, unexpected targets and conflicting schemas stop deployment before upload.
+
+Home’s browser publisher currently accepts role-based `server/service.wasm` and `server/query.wasm` mappings. It stops before staging a Rust unit service and directs you to the native path. For local development you can also use **Run in Home** on Mac. System packages using `network-v1` still require full node package administration.
+
 ## Reproduce the checks
 
 Use the matching initialized Psibase checkout and its pinned apps. The standalone release SDK predates these client interfaces. The helper uses the checked-out APIs and copies only the missing AI interface and sandbox test packages from a fixed Psibase commit into a temporary workspace. If that commit is missing, the helper prints the fetch command. Nothing is deployed.

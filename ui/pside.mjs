@@ -349,6 +349,8 @@ async function main() {
       console.log("Verified " + result.counts.matched + " files before publication.");
     }
     const r = await publish(files, { ...v, dryRun: !v.apply }, hash);
+    for (const service of r.services ?? [])
+      console.log("Service  @" + service.account + " · stored code " + service.codeHash);
     console.log(
       (r.dryRun
           ? (v.list ? "Validated deployment and listing locally" : "Validated deployment locally") + " · no upload"

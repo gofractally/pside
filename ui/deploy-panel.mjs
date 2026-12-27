@@ -15,6 +15,7 @@ export function addressLocked(build) {
   const project = JSON.parse(text(build.files, "source/pside.json"));
   return (
     hasServices(build) ||
+    project.units?.some(unit => unit.role === "service" || unit.role === "query") ||
     !!project.cargo ||
     Object.keys(app.code ?? {}).length > 0 ||
     project.components?.some((part) =>

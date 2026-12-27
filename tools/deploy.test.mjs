@@ -23,6 +23,7 @@ await symlink(join(resolve(sdk), "sdk"), join(tmp, "sdk"), "junction");
 for (const name of [
   "deploy",
   "publish",
+  "schema",
   "files",
   "interface-project",
   "interface-compat",
@@ -57,6 +58,7 @@ test("stored code matches next's psibase::app_deploy::deployed_code_hash across 
     assert.equal(deployedCodeHash(Buffer.alloc(size, 42)), expected);
 });
 
+const { embedSchemas } = await import(pathToFileURL(join(tmp, "schema.mjs")));
 const cid = "bafybeibkfivcukrkfivcukrkfivcukrkfivcukrkfivcukrkfivcukrkfi";
 const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
 const profile = {
@@ -78,7 +80,23 @@ async function fixture(n, options = {}) {
   );
   const code = {};
   if (n) await mkdir(join(root, "server"));
+  if (options.units) {
+    await mkdir(join(root, "source"));
+    await mkdir(join(root, "schema"));
+    const units = ["service", "query"].slice(0, n).map(role => ({ role }));
+    await writeFile(join(root, "source/pside.json"), JSON.stringify({ format: "units-v1", units }));
+  }
   for (let i = 0; i < n; i++) {
+    if (options.units) {
+      const service = i ? "alice+1" : "alice";
+      const schema = { service, types: {}, actions: i || options.self ? { serveSys:{} } : {} };
+      const server = i ? null : n === 2 ? "alice+1" : options.self ? "alice" : null;
+      const record = Buffer.from(JSON.stringify({flags:[], server, schema}));
+      const code = embedSchemas(wasm, new Map([["service.schema.json", record]]));
+      await writeFile(join(root, "server/" + service + ".wasm"), code);
+      await writeFile(join(root, "schema/alice" + (i ? "-rpc" : "") + ".json"), record);
+      continue;
+    }
     const stem = "server/" + (i ? "query" : "service");
     code[stem + ".wasm"] = i ? "+1" : "";
     await writeFile(join(root, stem + ".wasm"), wasm);
@@ -93,7 +111,7 @@ async function fixture(n, options = {}) {
   }
   await writeFile(
     join(root, "psibase.json"),
-    JSON.stringify({ account: "alice", code }),
+    JSON.stringify(options.units ? {account:"alice"} : {account:"alice", code}),
   );
   const opts = { account: "alice", node: "https://local.test", psibase };
   const plan = await deploy(root, opts);
@@ -456,4 +474,52 @@ test("unlisted Home publication cannot bypass account, source, service, role or 
   acting = false;
   await assert.rejects(run(app), /Account or build changed/);
   assert.deepEqual(calls, ["stage"]);
+});
+
+for (const [n, self] of [[1,false], [1,true], [2,false]]) {
+  test("Rust units activate the exact reviewed folder with " + n + " services and self route " + self, async () => {
+    const { calls, plan, root, run } = await fixture(n, { units:true, self });
+    const names = ["alice","alice+1"].slice(0,n);
+    const targets = names.map((account,sub) => ({ sub, name:"server/" + account + ".wasm" }));
+    assert.deepEqual(plan.services.map(m => m.account),names);
+    const result = await run({list:n === 2});
+    const [stage, push] = await calls();
+    assert.deepEqual(stage.args.flatMap((v,i) => v === "--objective" ? [stage.args[i+1]] : []),
+      targets.map(m => m.name));
+    const actions = JSON.parse(push.input);
+    assert.deepEqual(["upload", ...actions.map(a => a.service + "." + a.method)],result.steps);
+    assert.deepEqual(actions.find(a => a.method === "deploy").data.code, targets);
+    assert.equal(actions.find(a => a.method === "registerServer")?.data.server,
+      n === 2 ? "alice+1" : self ? "alice" : undefined);
+    assert.equal(actions.find(a => a.method === "setSchema").data.schema.service,"alice");
+    if (n === 2) assert.equal(actions.find(a => a.method === "actAs").data.actions[0].data.schema.service,"alice+1");
+    for (const { sub, name } of targets) {
+      assert.equal(result.services[sub].codeHash,deployedCodeHash(await readFile(join(root,name))));
+    }
+  });
+}
+
+test("missing Rust code, mismatched sidecars and missing declared components never stage a site", async () => {
+  const { root, run, out } = await fixture(2, {units:true});
+  await writeFile(join(root, "schema/alice-rpc.json"), '{"schema":{}}');
+  await assert.rejects(run(), /embedded schema/);
+  await rm(join(root, "server"), {recursive:true});
+  await rm(join(root, "schema"), {recursive:true});
+  await assert.rejects(run(), /exactly the declared/);
+  await writeFile(join(root, "source/pside.json"), '{"components":[{"role":"service"}]}');
+  await assert.rejects(run(), /Missing or unsupported service/);
+  await assert.rejects(readFile(out), {code:"ENOENT"});
+});
+
+test("Home refuses Rust unit services before requesting any staging permission", async () => {
+  const { publishWithHome } = await import(pathToFileURL(join(tmp, "publish.mjs")));
+  const { fingerprint } = await import(pathToFileURL(join(tmp, "files.mjs")));
+  const { root } = await fixture(2, {units:true});
+  const files = new Map();
+  for (const name of ["psibase.json","source/pside.json","site/index.html","schema/alice.json",
+                      "schema/alice-rpc.json","server/alice.wasm","server/alice+1.wasm"])
+    files.set(name, await readFile(join(root,name)));
+  const result = {account:"alice", files, hash:await fingerprint(files)};
+  const plugin = {state:() => ({user:"alice"}), callAs:() => assert.fail("requested a plugin call")};
+  await assert.rejects(publishWithHome(plugin, result, { current:() => true }), /clpsi pside deploy/);
 });

@@ -1,6 +1,7 @@
 // Only the editor can call this module. A preview runs in an opaque sandbox
 // and has neither a Home session nor access to the local signing bridge.
 import { accountNumber, accountName } from "./sdk/account-codec.mjs";
+import { extractSchemas } from "./schema.mjs";
 import { outputProfile, recordedProfile, settingsFile } from "./build-profiles.mjs";
 import { byteCount, fingerprint } from "./files.mjs";
 import { checkReleaseDependencies } from "./interface-project.mjs";
@@ -20,6 +21,47 @@ function field(value, max) {
     new TextEncoder().encode(value).length <= max
   );
 }
+// A units-v1 release has no role-based code map. Derive the targets only
+// from its declared service/query roles, then bind each account to the exact
+// schema generated in both the Wasm and its public companion file.
+function unitModules(files, account, project, paths) {
+  if (!Array.isArray(project.units) || !project.units.length || project.units.length > 64 ||
+      project.units.some(unit => !["library", "plugin", "cli", "worker", "service", "query"].includes(unit?.role)))
+    throw Error("Check the Rust units in source/pside.json.");
+  const roles = project.units.map(unit => unit.role).filter(role => role === "service" || role === "query");
+  const schemas = [...files.keys()].filter(path => path.startsWith("schema/"));
+  if (roles.length > 2 || roles.some((role,i) => role !== (i ? "query" : "service")) ||
+      paths.length !== roles.length || schemas.length !== roles.length)
+    throw Error("Include exactly the declared Rust service and optional +1 query with matching Wasm and schemas.");
+  if (!roles.length) return [];
+  const owner = accountNumber(account);
+  if (!owner || owner & 255n) throw Error("Select a primary app account.");
+  // Files reserves these paths for its explicit role-based manifest.
+  if (["service","query","validate"].includes(account) ||
+      (/^index[1-9][0-9]{0,2}$/.test(account) && Number(account.slice(5)) <= 252))
+    throw Error("This unit name conflicts with a reserved Files deployment path. Choose another app account.");
+  let total = 0;
+  return roles.map((_, sub) => {
+    const suffix = sub ? "+1" : "";
+    const target = account + suffix;
+    const name = "server/" + target + ".wasm";
+    const path = "schema/" + account + (sub ? "-rpc" : "") + ".json";
+    const wasm = files.get(name), raw = files.get(path);
+    if (!wasm || !raw) throw Error("Include " + name + " and " + path + ".");
+    if ((total += raw.length) > 256 * 1024) throw Error("Combined service schemas must fit in 256 KiB.");
+    const embedded = extractSchemas(wasm).get("service.schema.json");
+    if (embedded?.length !== raw.length || !raw.every((byte, i) => byte === embedded[i]))
+      throw Error("The embedded schema in " + name + " differs from " + path + ".");
+    const { flags, server, schema } = parse(files, path);
+    if (!Array.isArray(flags) || flags.length || !schema?.types || !schema.actions ||
+        ![target, accountName(owner) + suffix].includes(schema.service) || (sub && !schema.actions.serveSys))
+      throw Error("Check the account, actions and flags in " + path + ".");
+    const expected = sub ? null : roles.length === 2 ? account + "+1" : schema.actions.serveSys ? account : null;
+    if (server !== expected) throw Error("Invalid HTTP server in " + path + ".");
+    return { sub, name, wasm, source: JSON.stringify(schema), target, server, objective: true };
+  });
+}
+
 // The owner signs only for its primary service and its delegated +1
 // query. In particular a second primary (e.g. a verifier) needs its own release.
 export function serviceModules(files, account) {
@@ -29,9 +71,22 @@ export function serviceModules(files, account) {
   if (!code || typeof code !== "object" || Array.isArray(code))
     throw Error("Invalid service mapping in psibase.json.");
   const n = Object.keys(code).length;
+  const project = files.has("source/pside.json") ? parse(files, "source/pside.json") : {};
+  if (!project || typeof project !== "object" || Array.isArray(project))
+    throw Error("Invalid source/pside.json.");
+  if (project.format === "network-v1")
+    throw Error("Install network packages through a full node with the package administrator’s approval.");
+  if (project.format === "units-v1") {
+    if (n || app.account !== account)
+      throw Error("Expected the selected units-v1 account without a separate code map.");
+    return unitModules(files, account, project, paths);
+  }
+  if (project.components?.some(part =>
+      (part.role === "service" && n < 1) || (part.role === "query" && n < 2) || part.role === "verify"))
+    throw Error("Missing or unsupported service components. Use the project’s full deployment workflow.");
   if (n === 0 && !paths.length) return [];
   if (!n && paths.includes("server/" + account + ".wasm"))
-    throw Error("This service uses the units-v1 layout. Choose Run in Home in PsiDE for Mac to deploy it on your local development chain.");
+    throw Error("Include the units-v1 source manifest and schemas or choose Run in Home in PsiDE for Mac.");
   if (n < 1 || n > 2 || app.account !== account || paths.length !== n * 2)
     throw Error("Declare the service and optional +1 query in psibase.json and include their matching Wasm and schema files.");
   const owner = accountNumber(account);
@@ -100,6 +155,9 @@ function readCard(files) {
 // Files' app grant currently accepts one raw chunk per file. Check the
 // complete release before requesting storage permission or uploading bytes.
 export function browserUploadIssue(files) {
+  if (files.has("source/pside.json") && parse(files, "source/pside.json").format === "units-v1" &&
+      [...files.keys()].some(path => path.startsWith("server/")))
+    return "Deploy Rust units with clpsi pside deploy using the matching SDK, or choose Run in Home in PsiDE for Mac.";
   for (const [path, bytes] of files) {
     if (bytes.length > 1048576 || path.endsWith(".br"))
       return "Use clpsi pside deploy for this release. Browser uploads support uncompressed files up to 1 MiB each. Check " + path + ".";

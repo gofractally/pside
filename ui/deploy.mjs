@@ -128,11 +128,8 @@ async function inspect(root, account) {
     );
     return obj;
   }
-  if (files.has("source/pside.json")) {
-    const source = await metadata("source/pside.json");
-    check(source.format !== "network-v1", "Install network packages through a full node with the package administrator’s approval.");
-  }
   const app = await metadata("psibase.json");
+  const units = files.has("source/pside.json") && (await metadata("source/pside.json")).format === "units-v1";
   if (files.has("profile.json")) await metadata("profile.json");
   check(
     app.account === undefined || app.account === account,
@@ -140,7 +137,8 @@ async function inspect(root, account) {
   );
   const meta = new Map();
   for (const path of files)
-    if (path === "psibase.json" || path === "profile.json" || path === "server" || path.startsWith("server/"))
+    if (path === "psibase.json" || path === "profile.json" || path === "source/pside.json" ||
+        path === "server" || path.startsWith("server/") || (units && path.startsWith("schema/")))
       meta.set(path, await readFile(join(root, path)));
   const modules = serviceModules(meta, account).map(({ wasm, ...part }) => ({
     ...part, codeHash: deployedCodeHash(wasm),
@@ -157,8 +155,9 @@ export function installationActions(account, folder, expected, modules) {
     const name = account + "+1";
     add("accounts", "preapproveAcc", { name });
     add("auth-delg", "newAccount", { name, owner: account, mode: "matchExisting" });
-    add("http", "registerServer", { server: name });
   }
+  if (modules.length === 2 || modules[0]?.server)
+    add("http", "registerServer", { server: modules.length === 2 ? account + "+1" : account });
   for (const { target, codeHash } of modules)
     add("setcode", "authCode", { service: target, codeHash, vmType: 0, vmVersion: 0 });
   if (modules.length)
@@ -305,7 +304,8 @@ export async function deploy(
     folder,
     steps: [
       "upload",
-      ...(modules.length === 2 ? ["accounts.preapproveAcc", "auth-delg.newAccount", "http.registerServer"] : []),
+      ...(modules.length === 2 ? ["accounts.preapproveAcc", "auth-delg.newAccount"] : []),
+      ...(modules.length === 2 || modules[0]?.server ? ["http.registerServer"] : []),
       ...modules.map(() => "setcode.authCode"),
       ...(modules.length ? ["ipfs.deploy", "packages.setSchema"] : []),
       ...(modules.length === 2 ? ["auth-delg.actAs"] : []),
@@ -340,6 +340,9 @@ export async function deploy(
     account,
     "--to",
     folder,
+    // Files infers objective storage from the role-based manifest only.
+    // Keep an SDK unit release byte-for-byte intact and name its Wasms.
+    ...modules.flatMap(part => part.objective ? ["--objective", part.name] : []),
     root,
   ]);
   const cid = stagedCid(upload, root, report);
