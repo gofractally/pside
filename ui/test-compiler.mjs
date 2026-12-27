@@ -330,6 +330,10 @@ export async function compileUserPlugin(files, log, withServices = false) {
         driver.nextPass();
         return driver.compile(...args);
       },
+      helper(...args) {
+        driver.nextPass();
+        return driver.helper(...args);
+      },
     },
     graph,
     log,
