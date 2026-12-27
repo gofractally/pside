@@ -232,6 +232,15 @@ export async function compileTests(project, options = {}, log = () => {}) {
       if (!data) throw Error("Missing artifact " + name);
       outputs.set(name, data);
     }
+  // Resolve SDK-backed Wasm just as the release build does. Fixture imports
+  // (including ?bytes and ?exists) must see it before prepare snapshots files.
+  if (files.has("pside.json")) {
+    const { network } = JSON.parse(get(files, "pside.json"));
+    if (network?.assets) {
+      const { addRuntimeAssets } = await import("./network/extension-inputs.mjs");
+      await addRuntimeAssets(network, files);
+    }
+  }
   prepare(files, spec);
   const html = spec.html ? get(files, spec.html) : "";
   for (const name of files.keys())
