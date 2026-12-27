@@ -102,7 +102,7 @@ Use the Mail repository's `tests/devices.users.json` as a working example. Captu
 
 A Home scenario accepts **fixtures** keyed by device name. Each entry may provide the following arrays.
 
-* **rows** holds `{table,key,value}` for the project's own `shared/v1/` tables. Key and value are hex-encoded binary. A `{"as":"mac","seed":true}` step conditionally inserts them through Supervisor while the app is closed. A collision fails the entire batch. Leave the receiver's rows empty by omitting the field.
+* **rows** holds `{table,key,value}` for the project's own `shared/v1/` tables. Only the source fixture spells the key and value in hex. The runner decodes both when seeding the device. All storage calls and change notifications use bytes. A `{"as":"mac","seed":true}` step conditionally inserts them through Supervisor while the app is closed. A collision fails the entire batch. Leave the receiver's rows empty by omitting the field.
 * **pub** holds `{label,value}` for 33-byte test public keys. **decap** holds `{key,eph,context,secret}` for captured test boxes. The selector is `{"kind":"plain","label":"fetched"}` or `{"kind":"first-contact"}`. Each answer matches the requesting app and device, key reference, expected public key if supplied, ephemeral key and context. An unmatched request fails. There is no signing or fallback to a live Vault.
 
 The replay tests reading and replication of previously fetched records. The app's native tests must independently cover sender authentication, creation of the sealed bytes and rejected records. To test an unrelated account, assert zero inbound introductions, zero received frames and the app's own empty result after the positive checks.
@@ -110,6 +110,8 @@ The replay tests reading and replication of previously fetched records. The app'
 ### SDK requirements
 
 Use a matching SDK and project checkout for multi-device tests. The trusted SDK supplies `sdk/device-sync.mjs` from the platform's `packages/user/Supervisor/ui/test/device-lab.ts`, `sdk/live-host.mjs` with `ClientHost.sharedChanged`, and `sdk/test-chain.wasm` built from this project's `test-chain` with the `live` feature. The host accepts raw SDK inputs and Brotli-compressed site assets. Regenerate compressed copies and the SDK bootstrap manifest together when preparing a release. Keep executable dependencies out of test projects.
+
+Build the Wasm broker, host and device runtime from the same Psibase checkout. A host using binary tables requires the matching `sdk/supervisor.wasm` with `table_reply` and `shared_changed`. Update the supervisor digest in `sdk/live.lock` when staging that broker. The table API represents keys, cursors, values and expected values as `Uint8Array`. An empty byte array and a missing value are different.
 
 Regenerate the trusted module from the PsiDE checkout using Node and esbuild 0.24.2. The generator reads Supervisor sources directly from the platform checkout and compares each compiled input to the selected Git commit. It leaves the account codec and PSSZ implementations as relative imports of the installed SDK. The module belongs directly under `sdk/`.
 

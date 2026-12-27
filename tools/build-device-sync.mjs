@@ -23,7 +23,6 @@ const root = "packages/user/Supervisor/ui/";
 const entry = root + "test/device-lab.ts";
 const sdk = new Map([
   [resolve(platform, "external/psio/js/src/types"), "./pql/types.js"],
-  [resolve(platform, "external/psio/js/src/hex"), "./pql/hex.js"],
   [
     resolve(platform, "packages/shared-ui/lib/account-codec"),
     "./account-codec.mjs",

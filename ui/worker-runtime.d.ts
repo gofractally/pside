@@ -27,12 +27,12 @@ declare module "*/sdk/device-sync.mjs" {
     port: MessagePort;
     chain: string;
     backend: object;
-    onChange(app: string, tables: string[], keys: ReadonlyMap<string, string[]>): void;
+    onChange(app: string, tables: string[], keys: ReadonlyMap<string, Uint8Array[]>): void;
   }): Promise<{
     tables: {
       apply(
         app: string,
-        rows: { table: string; key: string; value: string; check: true; expect: null }[],
+        rows: { table: string; key: Uint8Array; value: Uint8Array; check: true; expect: null }[],
       ): Promise<boolean>;
     };
     close(): void;

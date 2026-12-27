@@ -199,7 +199,7 @@ export function serveUser(port: MessagePort, frame?: MessagePort, device?: Messa
       required(
         await shared.tables.apply(
           account,
-          fixture.rows.map((row) => ({ ...row, check: true, expect: null })),
+          fixture.rows.map(({ table, key, value }) => ({ table, key: fromHex(key), value: fromHex(value), check: true, expect: null })),
         ),
         "Fixture row already exists",
       );
