@@ -446,7 +446,9 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
     if (release && (knownSection(name) || name === "git")) section(name);
   };
   $("dev-close").onclick = () => dialog.close();
-  dialog.onclose = () => { ++sequence; };
+  // A close event is queued. Following another source link can reopen the
+  // same dialog before the previous event is delivered.
+  dialog.onclose = () => { if (!dialog.open) ++sequence; };
   $("explore").onclick = () => dialog.showModal();
   $("dev-verify").onclick = () => {
     if (!release) return;
@@ -463,7 +465,7 @@ export function attachDeveloper({ network, open, readRelease = inspectRelease }:
     promptFork("Create a separate project from @" + release.account + " · " + release.cid);
   };
   importer.onclose = () => {
-    if (!linked) return;
+    if (importer.open || !linked) return;
     linked = undefined;
     const paths = $("fork-path", HTMLSelectElement);
     paths.onchange = null;
