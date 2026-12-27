@@ -2,5 +2,5 @@
   "format": 1,
   "profile": "pside-self",
   "algorithm": "sha256-file-list-v1",
-  "sdk": "2060be1e03a2d72ecfa68bd72b3748fb9edd08b911775fd16a5ae38ce8d0d7dd"
+  "sdk": "27a579797ad808a4a72fbc18cf335cb76391e1f9c1e112b72529fb2765ef9054"
 }
