@@ -8,6 +8,10 @@ In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and e
 
 This runs checks for editor behavior, including change boundaries, API annotations, merge and rebase behavior. It requires no model provider.
 
+### Rust service suites
+
+Open [gofractally/psi](https://github.com/gofractally/psi) with the units SDK installed. Choose **Tests → Discover** to see the Rust crates alongside the UI suites. **Run all** builds fresh service and query Wasm from that checkout and runs the bond scenarios against the SDK’s Tokens service. Selecting a single Rust case starts it on its own disposable ledger. See [the fixture guide](https://github.com/gofractally/psisdk/tree/main/tools/simulator/test-host) for the supported package and identity setup.
+
 ### Tutorial suites
 
 [Headcount](ui/examples/headcount/tests), [Fresh Gate](ui/examples/gate/tests) and [One Seat](ui/examples/oneseat/tests) each include their own test manifest. In a PsiDE editor with nested project support, open **Tests** and select the tutorial under **Workspace**. Each tutorial also runs as a separate folder via **Open folder** from a local checkout. Fresh Gate compiles its Rust module locally.

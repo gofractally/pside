@@ -133,9 +133,9 @@ function prepare(files, { imports = {}, preamble = {}, mount = {} }) {
 // A test library is compiled in memory as a disposable Wasm reactor, never
 // as a release unit. The Rust compiler applies #[cfg(test)] itself. Only
 // ordinary zero-argument #[test] functions returning () are supported.
-function reactor(project, app, { library, output }) {
+function reactor(project, app, { library, output }, chain) {
   const unit = app.units?.find(
-    (u) => u.name === library && u.role === "library",
+    (u) => u.name === library && (u.role === "library" || (chain && u.role === "service")),
   );
   if (!unit) throw Error("No test library named " + library);
   if (app.units.some((u) => u.output === output))
@@ -148,7 +148,7 @@ function reactor(project, app, { library, output }) {
     const body = get(project, path);
     if (/^\s*#\[(ignore|should_panic)\b/m.test(body))
       throw Error("Unsupported Rust test attribute in " + path);
-    const next = body.replace(
+    let next = body.replace(
       /^(\s*)#\[test\]\s+fn\s+([a-zA-Z_]\w*)\s*\(\s*\)\s*\{/gm,
       (_, indent, name) => {
         tests.push([file, name]);
@@ -163,13 +163,34 @@ function reactor(project, app, { library, output }) {
         );
       },
     );
-    if (/^\s*#\[test\]/m.test(next))
+    if (chain && unit.role === "service") {
+      // The guest still executes the original Chain -> Result function.
+      // Only the package loader and per-case entry point change.
+      next = next.replace(
+        /^([ \t]*)#\[psibase::test_case\(packages\(([^)]*)\)\)\]\s*fn\s+(\w+)\s*\(\s*\w+\s*:\s*psibase::Chain\s*,?\s*\)\s*->\s*Result<\s*\(\)\s*,\s*psibase::Error\s*>\s*\{/gm,
+        (whole, indent, args, name) => {
+          if (JSON.stringify(JSON.parse("[" + args + "]")) !== JSON.stringify(chain.packages))
+            throw Error("Unexpected test packages in " + path + " · " + name);
+          tests.push([file, name]);
+          const symbol = JSON.stringify("pside_test:" + file + ":" + name);
+          return indent + '#[export_name=' + symbol + '] pub extern "C" fn __pside_' + name +
+            '() { let chain = psibase::Chain::new();' +
+            ' chain.start_block_at(psibase::BlockTime::from_ticks(' + chain.startBlock + '));' +
+            ' ' + name + '(chain).unwrap(); }\n' + whole.slice(whole.indexOf("fn "));
+        },
+      );
+    }
+    if (/^\s*#\[\s*(?:test\b|psibase::test_case\b)/m.test(next))
       throw Error("Unsupported Rust test signature in " + path);
     if (body !== next) project.set(path, encode(next));
   }
   if (!tests.length) throw Error("No Rust tests found in " + library);
-  unit.role = "worker";
-  unit.output = output;
+  if (new Set(tests.map(JSON.stringify)).size !== tests.length)
+    throw Error("Duplicate Rust test in " + library);
+  if (!chain) {
+    unit.role = "worker";
+    unit.output = output;
+  }
   return encode(JSON.stringify(tests));
 }
 async function compileArtifact(files, output, log, testLibrary, app = projectPlan(files).manifest) {
@@ -196,7 +217,35 @@ export async function compileTests(project, options = {}, log = () => {}) {
   } = spec;
   safePath(entry);
   const outputs = new Map();
-  let scratch, workerPlan;
+  let scratch, workerPlan, rustTests;
+  if (spec.rustTests) {
+    const { crates, packages, startBlock } = spec.rustTests;
+    if (spec.worker || artifacts.length || !Array.isArray(crates) || !crates.length ||
+        new Set(crates).size !== crates.length || !Array.isArray(packages) ||
+        !packages.length || packages.some(n => typeof n !== "string" || !/^[A-Za-z][A-Za-z0-9-]*$/.test(n)) ||
+        !Number.isSafeInteger(startBlock) || startBlock < 0 || startBlock > 0xffffffff)
+      throw Error("Invalid rustTests suite configuration.");
+    const scratch = new Map(files);
+    const { manifest: app, deployment } = projectPlan(scratch);
+    const code = Object.entries(deployment.code ?? {});
+    const service = code.find(([, suffix]) => suffix === "")?.[0];
+    const query = code.find(([, suffix]) => suffix === "+1")?.[0];
+    const account = deployment.account;
+    if (!service || packages.length !== 2 || packages[0] !== "Tokens" ||
+        packages[1].toLowerCase() !== account || account === "tokens")
+      throw Error("This test chain supports Tokens and the project's own service package.");
+    rustTests = { crates, account, service, query };
+    for (const library of crates) {
+      const output = "rust-tests/" + library + ".wasm";
+      outputs.set(output + ".json", reactor(scratch, app, { library, output }, spec.rustTests));
+    }
+    if (!options.discover) {
+      const { compileRustTests } = await import("./test-worker.mjs");
+      await compileRustTests(files, scratch, crates, outputs, log);
+      const { testerGlue } = await import("./test-chain.mjs");
+      rustTests.glue = testerGlue;
+    }
+  }
   if (spec.worker) {
     const { output } = spec.worker;
     if (
@@ -261,6 +310,7 @@ export async function compileTests(project, options = {}, log = () => {}) {
     code: result.files.get("site/app.js"),
     css: result.files.get("site/app.css"),
     html,
+    rustTests,
     outputs,
   };
 }

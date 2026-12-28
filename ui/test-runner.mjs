@@ -23,6 +23,7 @@ export const hasTests = (files) =>
 function compile(files, options, signal, log) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
+    const seconds = options.rustTests ? 600 : 180;
     const worker =
       globalThis.startPsiWorker?.() ??
       new Worker(new URL("./test-bundle-worker.mjs", import.meta.url), { type: "module" });
@@ -35,8 +36,8 @@ function compile(files, options, signal, log) {
     };
     const cancel = () => end(signal.reason);
     const timeout = setTimeout(
-      () => end(Error("Test compilation exceeded 180 seconds.")),
-      180000,
+      () => end(Error("Test compilation exceeded " + seconds + " seconds.")),
+      seconds * 1000,
     );
     signal.addEventListener("abort", cancel, { once: true });
     worker.onerror = (event) =>
@@ -52,7 +53,7 @@ function compile(files, options, signal, log) {
 
 // This function is serialized into a disposable frame. The host never
 // imports the test entry or gives it the workspace bridge, cookies or Home.
-async function boot(createMeter, key, source, artifacts, filter, discover) {
+async function boot(createMeter, key, source, artifacts, filter, discover, rust) {
   const reply = parent.postMessage.bind(parent);
   const fail = (error) =>
     reply({ key, error: String(error?.message || error).slice(0, 1600) }, "*");
@@ -64,7 +65,7 @@ async function boot(createMeter, key, source, artifacts, filter, discover) {
     globalThis.__psideArtifacts = Object.fromEntries(
       artifacts.map(([p, v]) => [
         p,
-        Uint8Array.from(atob(v), (x) => x.charCodeAt(0)),
+        Uint8Array.fromBase64 ? Uint8Array.fromBase64(v) : Uint8Array.from(atob(v), x => x.charCodeAt(0)),
       ]),
     );
     globalThis.__psideFilter = filter || undefined;
@@ -74,11 +75,65 @@ async function boot(createMeter, key, source, artifacts, filter, discover) {
       action: meter.action, query: meter.query, files: meter.files,
       snapshot: meter.snapshot,
     });
+    // Nothing from the project runs in the editor. Each reactor gets new
+    // Wasm memory, a fresh chain and the same clean service bytes.
+    const extra = [];
+    let passed = 0, failed = 0;
+    if (rust) {
+      const file = path => {
+        const bytes = globalThis.__psideArtifacts[path];
+        if (!bytes) throw Error("Missing test artifact " + path);
+        return bytes;
+      };
+      const guest = discover ? null : await import(rust.glue);
+      const options = !discover && {
+        host: await WebAssembly.compile(file("rust-tests/chain.wasm")),
+        service: file(rust.service),
+        query: rust.query && file(rust.query),
+        account: rust.account,
+      };
+      for (const crate of rust.crates) {
+        const path = "rust-tests/" + crate + ".wasm";
+        const roster = JSON.parse(new TextDecoder().decode(file(path + ".json")));
+        const name = "Rust · " + crate;
+        const checks = [];
+        let module;
+        const start = performance.now();
+        for (const [src, test] of roster) {
+          const label = src + " › " + test;
+          if (filter && !filter.some(([s,c]) => s === name && c === label)) continue;
+          const check = { name: label };
+          checks.push(check);
+          if (discover) continue;
+          const begin = performance.now();
+          try {
+            module ??= await WebAssembly.compile(file(path));
+            const instance = guest.instantiateReactor(module, options);
+            instance.runTest("pside_test:" + src + ":" + test);
+            passed++;
+          } catch (e) {
+            check.error = String(e).slice(0, 1600);
+            failed++;
+          }
+          check.ms = performance.now() - begin;
+        }
+        if (checks.length) extra.push({ name, checks, ms: performance.now() - start });
+      }
+    }
     await import(source);
     const report = globalThis.__psideTests;
     if (!report || !Array.isArray(report.suites))
       throw Error("The test entry must finish with a __psideTests report.");
-    reply({ key, report: { ...report, performance: meter.snapshot() } }, "*");
+    const combined = {
+      ...report,
+      suites: [...report.suites, ...extra],
+      passed: report.passed + passed,
+      failed: report.failed + failed,
+      status: failed ? "failed" : report.status,
+      ms: report.ms + extra.reduce((n,s) => n + s.ms, 0),
+      performance: meter.snapshot(),
+    };
+    reply({ key, report: combined }, "*");
   } catch (e) {
     fail(e);
   }
@@ -125,6 +180,10 @@ export function executeBundle(bundle, { filter, discover = false, signal }) {
       [...bundle.outputs].map(([p, v]) => [p, base64(v)]),
       filter,
       discover,
+      bundle.rustTests && {
+        ...bundle.rustTests,
+        glue: bundle.rustTests.glue && data(bundle.rustTests.glue),
+      },
     ];
     const js = data(
       "(" + boot.toString() + ")(" + createMeter.toString() + ",..." + JSON.stringify(args) + ");",
@@ -257,19 +316,18 @@ export function testSession() {
       const before = performance.now();
       if (cache?.hash !== hash || (!discover && cache.onlyDiscovery)) {
         log("Compiling browser tests…");
+        const spec = JSON.parse(decode(files.get("tests/suite.json")));
         const bundle = await compile(
           files,
-          { discover, artifacts },
+          { discover, artifacts, rustTests: !!spec.rustTests },
           signal,
           log,
         );
         cache = {
           hash,
           bundle,
-          onlyDiscovery:
-            discover &&
-            !!JSON.parse(decode(files.get("tests/suite.json"))).artifacts
-              ?.length,
+          // Discovery bundles may omit the entire chain and test reactors.
+          onlyDiscovery: discover && !!(spec.rustTests || spec.artifacts?.length),
         };
         result.compileMs = performance.now() - before;
       } else result.cached = true;
