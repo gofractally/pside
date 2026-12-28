@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 // Two-pass build of pinned app packages. The first API rlib breaks
 // the include_bytes! cycle. Only regenerated schemas feed the shipped code.
 import { optimizeService } from "./cargo-opt.mjs";
@@ -26,8 +27,8 @@ function profile(settings) {
   const account = native ? nativeName(settings.components?.find(c=>c.role==="service")?.account) : funding ? "give" : "tickets";
   const modules = {
     [account]: "server/" + account + ".wasm",
-    ["r-" + account]: "server/" + account + "+1.wasm",
-    ...(funding ? {} : { "verify-tkt": "server/verify-tkt.wasm" }),
+    ["r-" + account]: "server/" + account + "-query.wasm",
+    ...(funding ? {} : { "verify-tkt": "server/tickets-validate.wasm" }),
     [account + "-client-plugin"]: "client/client-plugin.wasm",
     ...(funding ? {} : { "tickets-cli-view": "cli/cli.wasm" }),
   };
@@ -41,7 +42,7 @@ function profile(settings) {
       "node.graphql": "schema/node.graphql",
       "node.bin": "client-plugin/api/node.bin",
     },
-    "verify-tkt": { "service.schema.json": "schema/verify-tkt.json" },
+    "verify-tkt": { "service.schema.json": "schema/tickets-validate.json" },
     [account + "-client-plugin"]: {
       "node.bin": "client-plugin/api/node.bin",
       "node.graphql": "schema/node.graphql",
@@ -129,7 +130,7 @@ async function compileCargo(project, log, attempt, cache) {
   const driver = await cargoDriver(project, log, attempt, cache);
   const { root } = driver;
   const { account, modules, interfaces, paths, generator, generate, externs } =
-    profile(JSON.parse(new TextDecoder().decode(project.get("pside.json"))));
+    profile(projectPlan(project).manifest);
   const files = new Map();
   driver.fs.writeFile(root + "/client-plugin/api/schema.bin", new Uint8Array());
   await driver.libraries([...driver.units]
@@ -153,14 +154,20 @@ async function compileCargo(project, log, attempt, cache) {
   }
   log("Schema  " + schemas.size + " records from Rust types");
   driver.nextPass();
-  await driver.compile(account + "-client-api");
-  const outputs = await driver.batch(Object.entries(modules), async ([name, path]) => {
+  // The client targets need the regenerated API. The server wrappers
+  // only need their own published rlibs and can start immediately.
+  const api = [account + "-client-api", null];
+  const [, ...outputs] = await driver.batch([api, ...Object.entries(modules)], async ([name, path]) => {
+    if (!path) {
+      await driver.compile(name);
+      return;
+    }
     let code;
     if (path.startsWith("server/")) {
       let linked;
       if (
         name === "tickets" &&
-        JSON.parse(new TextDecoder().decode(project.get("pside.json")))
+        projectPlan(project).manifest
           .implementation === "cpp"
       ) {
         const { compileCppService } = await import("./cpp-service.mjs");
@@ -196,7 +203,7 @@ async function compileCargo(project, log, attempt, cache) {
     verifySchemas(wasm, records);
     log("Wasm  " + path + " · " + wasm.length + " bytes");
     return [path, wasm];
-  });
+  }, ([, path]) => path && !path.startsWith("server/") ? [api] : []);
   for (const [path, wasm] of outputs) files.set(path, wasm);
   return { files, schemas };
 }

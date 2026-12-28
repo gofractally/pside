@@ -43,7 +43,6 @@ export interface WorkerRequest {
   verify?: VerifyInput;
   lab?: LabCommand;
   runChain?: boolean;
-  compileTests?: {discover?: boolean; artifacts?: SourceFiles};
   script?: string | null;
   clean?: boolean;
   clearCache?: boolean;
@@ -70,24 +69,21 @@ function requireSource(files?: SourceFiles): SourceFiles {
 }
 
 import { setBuildThreads } from "./build-jobs.mjs";
+import { browserThreads } from "./browser-threads.mjs";
 let lab: Lab | undefined;
 let debuggerSession: DebugSession | undefined;
 const previewCache = {};
 import { treeId } from "./git.mjs";
-import { checkPinned as checkSDK, toolchain } from "./pinned.mjs";
 import { fingerprint } from "./files.mjs";
 onmessage = async (e: MessageEvent<WorkerRequest>) => {
   if (e.data?.reply != null) return; // Dedicated listener handles embedded SDK reads.
   const { seq, files } = e.data;
-  if (files || e.data.verify || e.data.buildThreads != null) setBuildThreads(e.data.buildThreads ?? "auto");
+  if (files || e.data.verify || e.data.buildThreads != null) setBuildThreads(browserThreads(e.data.buildThreads?.toString()));
   try {
-    if (e.data.compileTests) {
-      const { compileTests } = await import("./test-compiler.mjs");
-      const result = await compileTests(requireSource(files), e.data.compileTests,
-        (line?: string) => postMessage({line}));
-      postMessage({ result });
-      return;
-    }
+    // Embedded SDK reads reply on this worker. Install the handler before
+    // loading the Wasm manifest reader and Files verifier.
+    const [{ projectPlan }, { checkPinned: checkSDK, toolchain }] =
+      await Promise.all([import("./app-plan.mjs"), import("./pinned.mjs")]);
     if (e.data.debug) {
       if (e.data.debug.action === "launch") {
         const { debugSession } = await import("./debug-session.mjs");
@@ -198,9 +194,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       seq,
       line: "Source snapshot · " + files.size + " files · included in release",
     });
-    const profile =
-      files.has("pside.json") &&
-      JSON.parse(new TextDecoder().decode(files.get("pside.json"))).cargo;
+    const profile = projectPlan(files).manifest.cargo;
     if (
       (e.data.nativePreview || profile === "service-v1" || (profile === "funding-v1" && files.has("tests/home.json"))) &&
       profile &&
@@ -241,18 +235,8 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const adapter = files.get("tests/adapter.ts");
       if (!adapter) throw Error("Missing test adapter.");
       preview.set("ui/adapter.ts", adapter);
-      const settings = JSON.parse(
-        new TextDecoder().decode(files.get("pside.json")),
-      );
-      preview.set(
-        "pside.json",
-        new TextEncoder().encode(
-          JSON.stringify({ name: settings.name, entry: settings.entry }),
-        ),
-      );
-      output.preview = (await build(sourceLayout(preview))).files.get(
-        "site/app.js",
-      );
+      const {name, entry} = projectPlan(files).manifest;
+      output.preview = (await build(sourceLayout(preview), undefined, undefined, {name, entry})).files.get("site/app.js");
     }
     if (output.account === "tickets") {
       const { localView } = await import("./preview-build.mjs");

@@ -3,10 +3,10 @@
 mod actions;
 mod db;
 mod kit;
-mod meter;
 #[cfg(feature = "live")]
 mod live;
-#[path = "../../../Tickets/client/tickets_pass.rs"]
+mod meter;
+#[path = "tickets_pass.rs"]
 mod pass;
 #[cfg(feature = "live")]
 mod psi;
@@ -167,18 +167,50 @@ fn check_size(state: &Chain) -> R<()> {
 
 // Verify each proof in the same isolated execution as the transaction.
 // This also keeps sender and proof checks identical on both test paths.
-fn transaction(tx: &Transaction, proofs: &[Vec<u8>]) -> R<([u8; 32], Vec<Action>, usize)> {
+fn checker_row(state: &Chain) -> R<psibase::CodeRow> {
+    let name = account!("tickets+255");
+    let bytes = state.rows.get(&(2, psio::to_key(&psibase::code_key(name))))
+        .ok_or("Missing validator code row")?;
+    let row: psibase::CodeRow = psio::from_pssz(bytes).map_err(err)?;
+    if row.codeNum != name || row.vmType != 0 || row.codeHash == [0; 32] {
+        return Err("Invalid validator code row".into());
+    }
+    Ok(row)
+}
+
+fn transaction(
+    state: &Chain,
+    tx: &Transaction,
+    proofs: &[Vec<u8>],
+    head: &psibase::BlockInfo,
+) -> R<([u8; 32], Vec<Action>, usize)> {
     if tx.claims.len() != proofs.len() {
         return Err("Missing proof".into());
     }
+    // Both the native scenario and the worker always reference the current
+    // head. Its full id is part of the signed hash, but not the transaction id.
+    if tx.tapos.refBlockIndex != psibase::recent_block_slots(head.header.blockNum).0 {
+        return Err("Transaction does not name the local head".into());
+    }
+    psibase::claim_gas::run_limit(
+        psibase::claim_gas::DEFAULT_PAIR,
+        tx.tapos.claimBudget,
+        proofs.len(),
+    )
+    .map_err(err)?;
     let bytes = to_pssz(tx);
     let digest = sha256(&bytes);
+    let signed = psibase::signed_hash(&head.blockId, &digest);
     let mut actions = Vec::with_capacity(proofs.len() + 1);
     for (claim, proof) in tx.claims.iter().zip(proofs) {
-        if claim.service != account!("verify-tkt") {
+        if psibase::claimed_code_id(claim) != psibase::code_id(&checker_row(state)?.codeHash) {
             return Err("Unrecognized proof verifier".into());
         }
-        actions.push(psibase::make_verify(&digest, claim, proof));
+        let mut verify = psibase::make_verify(&signed, claim, proof);
+        // Route the confirmed code ID to the matching local module. Preserve
+        // the original claim in the proof arguments and the transaction.
+        verify.service = account!("tickets+255");
+        actions.push(verify);
     }
     let body = ProcessTransactionArgs {
         transaction: psio::pssz::Nested::new(tx).map_err(err)?,
@@ -215,6 +247,14 @@ pub fn run(script: &str) -> R<Value> {
         return Err("Use the tickets suite with 1 to 64 steps.".into());
     }
     let (reference, mut manifest, mut state) = baseline()?;
+    let status: psibase::StatusRow = psio::from_pssz(
+        state
+            .rows
+            .get(&(2, psio::to_key(&psibase::status_key())))
+            .ok_or("Missing native status")?,
+    )
+    .map_err(err)?;
+    let head = status.head.as_ref().ok_or("Missing native head")?;
     let kit = kit_hash();
     if script.kit.as_ref().is_some_and(|k| k != &kit) {
         return Err("Scenario requires a different network kit.".into());
@@ -345,7 +385,7 @@ pub fn run(script: &str) -> R<Value> {
                 return Err("The 72-byte pass did not produce the native evidence".into());
             }
         }
-        let (_, actions, packed_size) = transaction(&tx, &proofs)?;
+        let (_, actions, packed_size) = transaction(&state, &tx, &proofs, head)?;
         vm.meter.borrow_mut().transaction(&tx, &proofs, packed_size);
         let before = state.rows.clone();
         let mut exec = vm
@@ -433,7 +473,7 @@ pub fn run(script: &str) -> R<Value> {
         let mut report = json!({"name":title,"actor":actor,"trace":exec.trace,"events":events.len()-prev,"changes":changes.len(),"queries":queries,"ok":issue.is_none()});
         if run.is_none() && exec.rejected.is_none() {
             let values = return_values(&exec.rets, tx.actions.len())?;
-            for (a,v) in tx.actions.iter().zip(&values) {
+            for (a, v) in tx.actions.iter().zip(&values) {
                 if a.method == psibase::MethodNumber::from_name("serveSys") {
                     vm.meter.borrow_mut().rpc(a, &hex(v).map_err(err)?);
                 }
@@ -584,8 +624,7 @@ mod tests {
         }
         for call in [
             "tickets.decodePass",
-            "verify-tkt.verifysys",
-            "verify-r1.verifysys",
+            "tickets+255.verifysys",
             "transact.processTransaction",
             "tickets.consume",
         ] {

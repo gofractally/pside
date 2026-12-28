@@ -1,7 +1,6 @@
 // A release ZIP is only a container. Read exact names, never extract files
 // to disk or collapse duplicate entries. Limit size *before* decompression.
-import { safePath } from "./files.mjs";
-const max = 64 * 1024 * 1024;
+import { safePath, maxReleaseZip, ReleaseBudget } from "./files.mjs";
 const nameDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const check = (v, msg = "Invalid or unsupported release ZIP.") => {
   if (!v) throw Error(msg);
@@ -37,8 +36,8 @@ async function inflate(data, size) {
 }
 export async function unpack(bytes) {
   check(
-    bytes instanceof Uint8Array && bytes.length >= 22 && bytes.length <= max,
-    "Choose a release ZIP up to 64 MiB.",
+    bytes instanceof Uint8Array && bytes.length >= 22 && bytes.length <= maxReleaseZip,
+    "Choose a ZIP up to 64 MiB or a self-hosted SDK release.",
   );
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   const u = (p) => view.getUint32(p, true),
@@ -60,8 +59,8 @@ export async function unpack(bytes) {
   check(n > 0 && n <= 4096 && start + u(end + 12) === end);
   const entries = [],
     names = new Set();
-  let pos = start,
-    total = 0;
+  let pos = start;
+  const budget = new ReleaseBudget();
   function extras(from, count) {
     for (let i = from; i < from + count; ) {
       check(
@@ -118,12 +117,13 @@ export async function unpack(bytes) {
     );
     extras(at + 30 + count, localExtra);
     extras(pos + 46 + count, extra);
-    total += size;
-    check(total <= max && (!dir || !size), "Too much data in release.");
+    check(!dir || !size, "Unexpected data in ZIP folder.");
+    if (!dir) budget.add(name, size);
     entries.push({ at, begin, len, method, crc, size, name, dir });
     pos += 46 + count + extra + comment;
   }
   check(pos === end);
+  budget.finish({snapshot:true, zipBytes:bytes.length});
   const files = new Map();
   let prev = 0;
   for (const { at, begin, len, method, crc, size, name, dir } of entries.sort(

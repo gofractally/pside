@@ -42,24 +42,25 @@ macro_rules! starter {
             source!("react", "AGENTS.md"),
             source!("react", "README.md"),
             source!("react", "index.html"),
-            source!("react", "pside.json"),
+            source!("react", "app.toml"),
             source!("react", "pside.lock"),
-            source!("react", "release/appstore/img/banner.svg"),
-            source!("react", "release/appstore/img/icon.svg"),
-            binary!("react", "release/appstore/img/screenshot-1.jpg"),
-            source!("react", "release/appstore/listing.md"),
-            source!("react", "release/profile.json"),
-            source!("react", "release/psibase.json"),
-            source!("react", "release/site/_csp"),
-            source!("react", "release/terms-of-service.md"),
+            source!("react", "appstore/img/banner.svg"),
+            source!("react", "appstore/img/icon.svg"),
+            binary!("react", "appstore/img/screenshot-1.jpg"),
+            source!("react", "appstore/listing.md"),
+            source!("react", "profile.json"),
+            source!("react", "terms-of-service.md"),
             source!("react", "src/main.tsx"),
             source!("react", "src/style.css"),
             source!("react", "test/listing.test.mjs"),
             source!("react", "test/project.test.mjs"),
             source!("react", "test/ui.json"),
+            source!("react", "tests/suite.json"),
+            source!("react", "tests/test.ts"),
+            source!("react", "tests/web.ts"),
         ]
     };
-    ($name:literal, $module:literal) => {
+    ($name:literal, $module:literal $(, $cargo:literal)?) => {
         &[
             source!($name, "AGENTS.md"),
             source!($name, "README.md"),
@@ -69,15 +70,17 @@ macro_rules! starter {
             source!($name, "appstore/profile.json"),
             binary!($name, "appstore/screenshots/screenshot-1.jpg"),
             source!($name, "appstore/terms.md"),
-            source!($name, "psibase.json"),
-            source!($name, "pside.json"),
+            source!($name, "app.toml"),
             source!($name, "pside.lock"),
             source!($name, $module),
+            $(source!($name, $cargo),)?
             source!($name, "tests/listing.test.mjs"),
             source!($name, "tests/project.test.mjs"),
             source!($name, "tests/ui.json"),
+            source!($name, "tests/suite.json"),
+            source!($name, "tests/test.ts"),
+            source!($name, "tests/web.ts"),
             source!($name, "ui/__APP__.tsx"),
-            source!($name, "ui/_csp"),
             source!($name, "ui/index.html"),
             source!($name, "ui/style.css"),
         ]
@@ -114,7 +117,7 @@ fn archive(name: &str, files: Files) -> zip::result::ZipResult<Vec<u8>> {
 pub async fn create(name: String, template: Option<String>) -> Result<Progress> {
     let files: Files = match template.as_deref().unwrap_or("react") {
         "react" => starter!("react"),
-        "rust" => starter!("rust", "services/__MODULE__.rs"),
+        "rust" => starter!("rust", "services/__MODULE__.rs", "services/Cargo.toml"),
         "cpp" => starter!("cpp", "services/__MODULE__.cpp"),
         _ => return Err(Error::new("Unknown template. Run clpsi pside templates.")),
     };

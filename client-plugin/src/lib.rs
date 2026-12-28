@@ -89,7 +89,9 @@ fn check_target(account: &str, name: &str) -> Result<()> {
             "Sign in as the target app account.",
         ));
     }
-    if psibase::services::ipfs::release_path(&format!("/apps/pside/{name}")).is_none()
+    if name.len() > 255
+        || !name.as_bytes().first().is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
         || name.ends_with(ipfs_core::BR_ENDING)
     {
         return Err(Error::new("Choose a single release folder name."));
@@ -120,45 +122,56 @@ fn check_file(account: &str, path: &str, bytes: &[u8], total: u64) -> Result<()>
         ));
     }
     if path == "server" || path.starts_with("server/") {
-        match path {
-            "server/service.wasm" | "server/query.wasm"
-                if bytes.starts_with(b"\0asm\x01\0\0\0") => {}
-            "server/service.schema.json" | "server/query.schema.json" => {
-                let schema: psibase::ServiceSchema = serde_json::from_slice(bytes)
-                    .map_err(|_| Error::new("Invalid service schema."))?;
-                let target = psibase::AccountNumber::from_exact(account)
-                    .map_err(|_| Error::new("Invalid account."))?
-                    .with_subaccount(psibase::Subaccount(path.contains("query") as u8));
-                if schema.service != target {
-                    return Err(Error::new("Wrong account in service schema."));
-                }
+        if path.strip_prefix("server/").is_none_or(|name| name.contains('/')) {
+            return Err(Error::new("Store server modules directly under server/."));
+        }
+        if path.ends_with(".wasm") {
+            if !bytes.starts_with(b"\0asm\x01\0\0\0") {
+                return Err(Error::new("Expected a compiled Wasm module."));
             }
-            _ => {
-                return Err(Error::new(
-                    "Use the service and query Wasm and schema files in server/.",
-                ))
+        } else if path.ends_with(".schema.json") {
+            let schema: psibase::ServiceSchema = serde_json::from_slice(bytes)
+                .map_err(|_| Error::new("Invalid service schema."))?;
+            let owner = psibase::AccountNumber::from_exact(account)
+                .map_err(|_| Error::new("Invalid account."))?;
+            if schema.service.base() != owner {
+                return Err(Error::new("Wrong account in service schema."));
             }
+        } else {
+            return Err(Error::new("Use Wasm and schema files in server/."));
         }
     }
     if path == ipfs_core::APP_MANIFEST {
-        let manifest: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|_| Error::new("Invalid psibase.json."))?;
-        if manifest["account"].as_str() != Some(account) {
-            return Err(Error::new("Check the target account in psibase.json."));
-        }
-        if let Some(code) = manifest.get("code") {
-            if code != &serde_json::json!({})
-                && code != &serde_json::json!({"server/service.wasm": ""})
-                && code
-                    != &serde_json::json!({"server/service.wasm": "", "server/query.wasm": "+1"})
-            {
-                return Err(Error::new(
-                    "Only this account’s service and +1 query can be installed.",
-                ));
-            }
-        }
+        manifest_code(account, bytes)?;
     }
     Ok(())
+}
+
+// The manifest determines each target. The App Store install action
+// reconstructs the SDK paths from that same owner and subaccount order.
+fn manifest_code(account: &str, bytes: &[u8]) -> Result<Vec<(u8, String)>> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::new("Invalid psibase.json."))?;
+    let manifest = psibase::app_folder::AppManifest::parse(text)
+        .map_err(|e| Error::new(e.to_string()))?;
+    if manifest.account.as_deref() != Some(account) {
+        return Err(Error::new("Check the target account in psibase.json."));
+    }
+    let code = manifest.code_files();
+    if code.first().is_some_and(|(sub, _)| *sub != 0) {
+        return Err(Error::new("Include the primary service before its subaccounts."));
+    }
+    for (sub, path) in &code {
+        let stem = match *sub {
+            0 => account.to_owned(),
+            1 => format!("{account}-query"),
+            255 => format!("{account}-validate"),
+            n => format!("{account}-index{}", n - 1),
+        };
+        if *path != format!("server/{stem}.wasm") {
+            return Err(Error::new("Use SDK module names matching the deployment account."));
+        }
+    }
+    Ok(code)
 }
 
 // Keep one build's file digests per account. A reload for an approval
@@ -440,17 +453,6 @@ impl ApiHandler for PsiDE {
 // Each read is bound to this device's reviewed build. A different folder
 // during staging, approval or after a retry cannot substitute its contents.
 async fn installation(build: &Build) -> Result<Option<appstore_client_api::Modules>> {
-    let n = build
-        .files
-        .iter()
-        .filter(|f| f.path.starts_with("server/"))
-        .count();
-    if n == 0 {
-        return Ok(None);
-    }
-    if n != 2 && n != 4 {
-        return Err(Error::new("Incomplete service files."));
-    }
     let file = |path: &str| {
         build
             .files
@@ -458,30 +460,39 @@ async fn installation(build: &Build) -> Result<Option<appstore_client_api::Modul
             .find(|f| f.path == path)
             .ok_or_else(|| Error::new("Incomplete service deployment."))
     };
-    async fn read(build: &Build, f: &File) -> Result<String> {
-        let bytes = files()
+    async fn read(build: &Build, f: &File) -> Result<Vec<u8>> {
+        files()
             .app_read(format!("{}/{}", build.name, f.path))
             .await?
             .filter(|bytes| ipfs_core::sha256(bytes) == f.digest)
-            .ok_or_else(|| Error::new("The staged release changed."))?;
-        String::from_utf8(bytes).map_err(|_| Error::new("Expected UTF-8 deployment metadata."))
+            .ok_or_else(|| Error::new("The staged release changed."))
     }
-    let manifest: serde_json::Value =
-        serde_json::from_str(&read(build, file("psibase.json")?).await?)
-            .map_err(|_| Error::new("Invalid psibase.json."))?;
-    if manifest["code"].as_object().map(|code| code.len()) != Some(n / 2) {
+    let manifest = read(build, file(ipfs_core::APP_MANIFEST)?).await?;
+    let code = manifest_code(&build.account, &manifest)?;
+    let server_files = build.files.iter()
+        .filter(|f| f.path.starts_with("server/") && f.path != psibase::app_folder::NODE_LOCAL_FILE)
+        .count();
+    if server_files != code.len() * 2 {
         return Err(Error::new("Service files differ from psibase.json."));
     }
+    if code.is_empty() {
+        return Ok(None);
+    }
+    let owner = psibase::AccountNumber::from_exact(&build.account)
+        .map_err(|_| Error::new("Invalid account."))?;
     let mut modules = appstore_client_api::Modules::default();
-    for role in ["service", "query"].into_iter().take(n / 2) {
-        let path = format!("server/{role}.wasm");
-        if manifest["code"][&path].as_str() != Some(if role == "service" { "" } else { "+1" }) {
-            return Err(Error::new("Invalid service mapping."));
+    for (sub, path) in code {
+        let bytes = read(build, file(&path)?).await?;
+        modules.hashes.push(psibase::app_deploy::deployed_code_hash(&bytes));
+        let schema_path = psibase::app_folder::schema_file(&path);
+        let text = String::from_utf8(read(build, file(&schema_path)?).await?)
+            .map_err(|_| Error::new("Expected UTF-8 deployment metadata."))?;
+        let schema: psibase::ServiceSchema = serde_json::from_str(&text)
+            .map_err(|_| Error::new("Invalid service schema."))?;
+        if schema.service != owner.with_subaccount(psibase::Subaccount(sub)) {
+            return Err(Error::new("Service schema differs from psibase.json."));
         }
-        modules.hashes.push(file(&path)?.digest);
-        modules
-            .schemas
-            .push(read(build, file(&format!("server/{role}.schema.json"))?).await?);
+        modules.schemas.push(text);
     }
     Ok(Some(modules))
 }
@@ -582,4 +593,20 @@ pub extern "C" fn pside_live_schema(index: u32) -> u64 {
     };
     let bytes = Box::leak(bytes.into_boxed_slice());
     ((bytes.len() as u64) << 32) | (bytes.as_ptr() as u64)
+}
+
+#[cfg(test)]
+mod installation_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_roles_are_ordered_and_belong_to_the_signer() {
+        let manifest = br#"{"account":"alice","code":{"server/alice-validate.wasm":"+255","server/alice-index1.wasm":"+2","server/alice.wasm":"","server/alice-query.wasm":"+1"}}"#;
+        let roles = manifest_code("alice", manifest).unwrap();
+        assert_eq!(roles.iter().map(|(sub, _)| *sub).collect::<Vec<_>>(), [0, 1, 2, 255]);
+        assert!(manifest_code("bob", manifest).is_err());
+        assert!(manifest_code("alice", br#"{"account":"alice","code":{"server/alice.wasm":"","server/alice-query.wasm":"+255"}}"#).is_err());
+        assert!(manifest_code("alice", br#"{"account":"alice","code":{"server/alice.wasm":"","server/alice-validate.wasm":"bob+255"}}"#).is_err());
+        assert!(manifest_code("alice", br#"{"account":"alice","code":{"server/alice-query.wasm":"+1"}}"#).is_err());
+    }
 }

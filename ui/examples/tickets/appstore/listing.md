@@ -4,7 +4,9 @@ Put your next show, workshop or gathering on the calendar. Anyone with an accoun
 
 ## Take your ticket with you
 
-Each purchase delivers an NFT. In **My tickets**, offer it to a friend or set your own resale prices. You can withdraw an offer while you still own the ticket. An open offer pauses entry.
+Each purchase delivers an NFT. In **My tickets**, offer it to a friend or set your own resale prices. An open offer pauses entry. Its owner can cancel with NFT’s uncredit action outside Tickets.
+
+**Check device support first.** Entry codes and camera scanning require Home with ticket pass support. If the app reports that offline entry is unavailable, use a compatible Home installation.
 
 **Before leaving home**, open Tickets in the installed Psibase app on the phone you’ll take. Prepare the ticket and wait for **Ready offline**. In airplane mode, launch Psibase, open **My Tickets** and unlock with your ticket passcode. A fresh code is made on the phone. Each code includes its issue time and expires after 60 seconds. Keep your clock accurate and your code private.
 

@@ -1,3 +1,4 @@
+import { projectPlan, readToml } from "./app-plan.mjs";
 import type { Repository, Tree, History } from "./git.mjs";
 import type { Methods as GitHubMethods } from "@psibase/github";
 
@@ -30,7 +31,7 @@ interface CommitReply {sha: string; tree?: {sha: string}}
 interface Row {repo: RepoName; private?: boolean; state?: "unknown" | "possible" | "other"}
 type Scan = Row & ({state:"unknown"} | {state:"other" | "possible"; branch:string; head:string});
 interface Selection {
-  repo: RepoName; branch: string; head: string; release: boolean; account: string; entry: string;
+  repo: RepoName; branch: string; head: string; account: string; entry: string;
 }
 interface Picker {
   connection(): Vault | null | undefined;
@@ -54,7 +55,6 @@ import { appAccount } from "./developer.mjs";
 
 const scanLimit = 4, bulkLimit = 100;
 const manifestLimit = 128 * 1024;
-const utf8 = new TextDecoder("utf-8", { fatal: true });
 const incomplete = () => { throw Error("GitHub did not return a complete project tree."); };
 
 async function connect(vault: RepositoryRead, repo: RepoName, signal: AbortSignal): Promise<Auth> {
@@ -89,21 +89,16 @@ async function tree(call: ReturnType<typeof githubClient>, oid: string) {
 
 const regular = (file?: Entry | null): file is Entry => file?.type === "blob" && ["100644", "100755"].includes(file.mode);
 
-// A scan inspects names only. Never traverse subdirectories other than
-// release/ or fetch blobs, old commits or recursive trees for discovery.
+// A scan inspects names only. Never traverse subdirectories
+// or fetch blobs, old commits or recursive trees for discovery.
 async function detect(input: Auth, branch: Branch) {
   const call = githubClient(input, false);
   const head = githubOid(branch.head);
   const commit: CommitReply = await call("/git/commits/" + head);
   if (commit.sha !== head || !commit.tree?.sha) return incomplete();
   const root = await tree(call, commit.tree.sha);
-  const project = root.get("pside.json");
-  if (!regular(project)) return null;
-  const folder = root.get("release");
-  const app = folder?.type === "tree" ? (await tree(call, folder.sha)).get("psibase.json") : null;
-  const release = regular(app);
-  const manifest = release ? app : root.get("psibase.json");
-  return regular(manifest) ? { project, manifest, release, head, branch: branch.name } : null;
+  const project = root.get("app.toml");
+  return regular(project) ? {project, head, branch:branch.name} : null;
 }
 
 // The quick check is serial. A separate explicit action checks up to one
@@ -151,13 +146,15 @@ export async function scanApps(
   return results;
 }
 
-function manifests(project?: Uint8Array, manifest?: Uint8Array): {entry: string; account: string} {
-  try {
-    const { entry }: {entry?: unknown} = JSON.parse(utf8.decode(project));
-    const { account }: {account?: unknown} = JSON.parse(utf8.decode(manifest));
-    if (typeof entry === "string" && safePath(entry) === entry && typeof account === "string" && appAccount(account)) return { entry, account };
-  } catch { /* Do not put untrusted JSON in an error message. */ }
-  throw Error("This branch needs a valid PsiDE entry and a Psibase app account.");
+// Fetch only app.toml during selection. Full reader validation requires the
+// project's source file names and takes place after the selected commit arrives.
+function identity(project: Uint8Array): {entry: string; account: string} {
+  const { pages, account } = readToml(project);
+  if (pages !== undefined && (typeof pages !== "object" || Array.isArray(pages)))
+    throw Error("The pages setting in app.toml must be a table.");
+  const entry = pages?.entry ?? (typeof pages?.source === "string" ? pages.source + "/index.html" : "app.toml");
+  if (typeof entry === "string" && safePath(entry) === entry && appAccount(account)) return {entry, account};
+  throw Error("This branch needs a valid app.toml with a Psibase account.");
 }
 
 export async function inspectBranch(vault: RepositoryRead, repo: RepoName, branch: Branch, signal: AbortSignal): Promise<Selection | null> {
@@ -165,15 +162,12 @@ export async function inspectBranch(vault: RepositoryRead, repo: RepoName, branc
   const found = await detect(input, branch);
   if (!found) return null;
   const call = githubClient(input, false);
-  const read = (row: Entry) => {
-    githubOid(row.sha);
-    if (!Number.isSafeInteger(row.size) || row.size < 1 || row.size > manifestLimit)
-      throw Error("The app manifests must each be 128 KiB or smaller.");
-    return readBlob(call, row);
-  };
-  const { entry, account } = manifests(await read(found.project), await read(found.manifest));
+  githubOid(found.project.sha);
+  if (!Number.isSafeInteger(found.project.size) || found.project.size < 1 || found.project.size > manifestLimit)
+    throw Error("The project description must be 128 KiB or smaller.");
+  const { entry, account } = identity(await readBlob(call, found.project));
   signal.throwIfAborted();
-  return { repo, entry, account, head: found.head, branch: found.branch, release: found.release };
+  return { repo, entry, account, head: found.head, branch: found.branch };
 }
 
 export async function cloneApp(vault: RepositoryRead, selected: Selection, signal: AbortSignal, progress?: (line: string) => void) {
@@ -185,9 +179,11 @@ export async function cloneApp(vault: RepositoryRead, selected: Selection, signa
   signal.throwIfAborted();
   const gitRepo: Repository = track(await importGit(null, data), data, true);
   const files = await checkout(gitRepo);
-  const release = files.has("release/psibase.json");
-  const { entry, account } = manifests(files.get("pside.json"), files.get(release ? "release/psibase.json" : "psibase.json"));
-  if (entry !== selected.entry || account !== selected.account || selected.release !== release || data.head !== head || !files.has(entry))
+  const {deployment} = projectPlan(files);
+  const file = files.get("app.toml");
+  if (!file) throw Error("The selected commit has no app.toml.");
+  const { entry, account } = identity(file);
+  if (entry !== selected.entry || account !== selected.account || deployment.account !== account || data.head !== head || !files.has(entry))
     throw Error("The checked-out app does not match the selected branch or its entry file is missing.");
   signal.throwIfAborted();
   return { files, gitRepo, name: repo + " · " + branch, commits: data.commitCount, anchors: data.anchorCount };
@@ -334,7 +330,7 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
     el("catalog").hidden = false;
     el("access").hidden = true;
     paint();
-    status("Choose a repository, or check its default branch for app manifests.");
+    status("Choose a repository, or check its default branch for app.toml.");
   }
   async function start(signal: AbortSignal, request = false) {
     const vault = connection();
@@ -365,7 +361,7 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
   async function inspect(signal: AbortSignal) {
     selected = undefined;
     el("confirm").disabled = true;
-    status("Checking the selected app manifests…");
+    status("Checking the selected app.toml…");
     const branch = tips.get(el("branch").value);
     if (!chosen || !branch) throw Error("Select a branch.");
     const result = await inspectBranch(activeCatalog(), chosen, branch, signal);
@@ -373,8 +369,7 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
     if (!result) return status("No PsiDE project on this branch. Choose another branch or repository.");
     selected = result;
     el("confirm").disabled = false;
-    status("@" + result.account + " · " + result.head.slice(0, 10) + " · " + result.entry +
-      (result.release ? "" : " · Move psibase.json into release/ before building."));
+    status("@" + result.account + " · " + result.head.slice(0, 10) + " · " + result.entry);
   }
   async function choose(row: Row | null, signal: AbortSignal, more = false) {
     if (!more && row) {
@@ -400,7 +395,7 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
     if (!more) {
       el("branch").value = list.defaultBranch;
       await inspect(signal);
-    } else status("Choose a branch to check its manifests.");
+    } else status("Choose a branch to check app.toml.");
   }
   function show() {
     clear();

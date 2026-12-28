@@ -126,8 +126,13 @@ impl Host {
                     }
                     ("ipfs", "app_read") => {
                         let (path,): (String,) = from_pssz(&e.body).unwrap();
-                        assert_eq!(path, format!("{NAME}/profile.json"));
-                        to_pssz(&self.profile)
+                        if path == format!("{NAME}/profile.json") {
+                            to_pssz(&self.profile)
+                        } else {
+                            assert!(path.starts_with(&format!("{NAME}/")));
+                            to_pssz(&self.writes.iter().find(|(name, _)| name == &path)
+                                .map(|(_, bytes)| bytes.clone()))
+                        }
                     }
                     ("ipfs", "app_folder") => {
                         let (name,): (String,) = from_pssz(&e.body).unwrap();

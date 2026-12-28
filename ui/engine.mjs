@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 // Shared by the CLI and a browser module worker. A Map of relative names to
 // bytes is the complete project. A build never evaluates the project's JS.
 import { bytes } from "./sdk/input.mjs";
@@ -86,7 +87,7 @@ export async function prepareQueries(source, manifest, log = () => {}) {
   return count;
 }
 
-export async function build(project, log = () => {}, compileModule) {
+export async function build(project, log = () => {}, compileModule, settings) {
   const source = new Map(project);
   const get = (key) => {
     if (!source.has(key)) throw Error("Missing " + key);
@@ -101,7 +102,7 @@ export async function build(project, log = () => {}, compileModule) {
       throw Error(name + " · " + e.message);
     }
   };
-  const manifest = json("pside.json");
+  const manifest = settings ?? projectPlan(project).manifest;
   const out = new Map();
   for (const name of [...source.keys()].sort()) {
     if (!name.startsWith("release/")) continue;

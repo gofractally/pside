@@ -1,0 +1,10 @@
+account = "headcount"
+
+[pages]
+entry = "src/main.tsx"
+
+[pages.policy]
+script-src = "'self' 'wasm-unsafe-eval'"
+img-src = "'self'"
+frame-src = "'self'"
+form-action = "'none'"

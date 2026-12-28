@@ -27,6 +27,7 @@ interface Options {
   open(name:string, files:Tree): Promise<unknown>;
   network(): string | undefined | null;
 }
+import { maxReleaseZip } from "./files.mjs";
 import { buildThreads } from "./build-jobs.mjs";
 // Only the trusted SDK worker reads and rebuilds an untrusted release. The
 // editor receives plain results. Opening the source is a separate action.
@@ -93,7 +94,7 @@ export function verification({ current, save, open, network }:Options) {
     headline.className = data.status;
     $("verify-download").hidden = false;
     $("verify-open").hidden =
-      !source?.has("pside.json") || mode.value === "local";
+      !source?.has("app.toml") || mode.value === "local";
     box.append(el("p", data.summary));
     for (const reason of data.errors) box.append(el("p", reason, "changed"));
     for (const [label, value] of [
@@ -190,8 +191,8 @@ export function verification({ current, save, open, network }:Options) {
           throw Error("Enter the network and an app account or folder CID.");
       } else {
         const zip = file.files?.[0];
-        if (!zip || zip.size > 67108864)
-          throw Error("Choose a release ZIP up to 64 MiB.");
+        if (!zip || zip.size > maxReleaseZip)
+          throw Error("Choose a ZIP up to 64 MiB or a self-hosted SDK release.");
         // WebKit cannot dereference a local File from an opaque blob worker.
         // Read the selected file in the page, transfer only its bytes.
         const buffer = await zip.arrayBuffer();

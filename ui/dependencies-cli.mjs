@@ -1,9 +1,8 @@
 import { parseArgs } from "node:util";
 import { readTree, createTree } from "./host.mjs";
+import { checkDependencies, dependencyTool } from "./dependency-reads.mjs";
 import {
-  dependencyTool,
   resolveInterfaces,
-  checkDependencies,
   describeCheck,
   readLock,
 } from "./interface-project.mjs";
@@ -47,14 +46,14 @@ export async function main(argv) {
   if (values.network && values.source)
     throw Error("Choose a network or local source");
   const input = await readTree(dir);
-  const files = input.has("source/pside.json")
+  const files = input.has("source/app.toml")
     ? new Map(
         [...input]
           .filter(([name]) => name.startsWith("source/"))
           .map(([name, b]) => [name.slice(7), b]),
       )
     : input;
-  if (!files.has("pside.json"))
+  if (!files.has("app.toml"))
     throw Error("Expected a project or source-bearing release.");
   const source = values.source ? await readTree(values.source) : null;
   const target = source

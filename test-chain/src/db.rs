@@ -111,7 +111,10 @@ impl Bucket {
 }
 
 #[derive(Default, Debug, Clone)]
-pub struct Handles(Vec<Option<Bucket>>, pub std::cell::RefCell<crate::meter::Rows>);
+pub struct Handles(
+    Vec<Option<Bucket>>,
+    pub std::cell::RefCell<crate::meter::Rows>,
+);
 
 impl Handles {
     fn bucket(&self, handle: u32) -> Result<&Bucket, String> {

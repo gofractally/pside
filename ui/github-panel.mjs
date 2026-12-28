@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 import { fullSync, githubDestination } from "./git-sync.mjs";
 import { attachGitHubHistory } from "./github-view.mjs";
 import {
@@ -537,9 +538,7 @@ export function attachGitHub({
     changes(fetched.files, local.files, local.files.keys());
   function checkManifest(remote) {
     try {
-      const manifest = JSON.parse(
-        new TextDecoder().decode(remote.files.get("pside.json")),
-      );
+      const {manifest} = projectPlan(remote.files);
       if (
         !manifest ||
         typeof manifest.entry !== "string" ||
@@ -548,13 +547,13 @@ export function attachGitHub({
         throw Error();
     } catch {
       throw Error(
-        "Invalid pside.json or missing entry file. Review this project on GitHub first.",
+        "Invalid app.toml or missing entry file. Review this project on GitHub first.",
       );
     }
   }
   function review() {
     const changed = !!link?.head && link.head !== fetched.head;
-    const imported = fetched.files.has("pside.json");
+    const imported = fetched.files.has("app.toml");
     const groups = changed ? incoming() : diff();
     const count =
       groups.Add.length + groups.Replace.length + groups.Remove.length;
@@ -617,7 +616,7 @@ export function attachGitHub({
                 : "",
       imported
         ? "Opening creates a separate project with a local starting commit."
-        : "Opening requires pside.json at the repository root.",
+        : "Opening requires app.toml at the repository root.",
       "Dotfiles, dependency folders and remote paths marked Keep stay on GitHub.",
     ]
       .filter(Boolean)
@@ -656,7 +655,7 @@ export function attachGitHub({
         link?.head &&
         link.head !== remote.head &&
         link.localHead === local.repo.head &&
-        remote.files.has("pside.json")
+        remote.files.has("app.toml")
       ) {
         status("Checking GitHub history…");
         canUpdate =
@@ -682,7 +681,7 @@ export function attachGitHub({
     run(async (signal) => {
       guard(signal);
       const remote = fetched;
-      if (!remote?.files.has("pside.json")) return;
+      if (!remote?.files.has("app.toml")) return;
       checkManifest(remote);
       const name = label(remote);
       const gitRepo = await commit(

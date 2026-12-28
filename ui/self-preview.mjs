@@ -95,13 +95,15 @@ function simulation(role,service) {
 
 // In the nested IDE, show the actual editor with a disposable in-memory example.
 // Storage, deployment, credentials and nested toolchains are intentionally absent.
-function example() {
-  const files = {
-    "pside.json": JSON.stringify({entry:"app.js",name:"Preview"}),
+function demoFiles() {
+  return {
+    "app.toml": 'account = "demo"\n[pages]\nentry = "app.js"\n' ,
     "app.js": 'document.querySelector("h1").textContent = "Hello, PsiDE!";',
     "index.html": '<h1></h1><script type="module" src="./app.js"></script>',
     "style.css": "h1 { color: seagreen; }",
   };
+}
+function example(files) {
   const paths = Object.keys(files);
   const example = [{name:"Hello",folder:"demo",files:paths}];
   globalThis.fetch = async input => {
@@ -240,7 +242,7 @@ function demoStore() {
     const data = text => new TextEncoder().encode(text);
     const files = new Map([
       ["source/README.md", data("# " + page(account).card.name + "\n\nThis is a local example release.")],
-      ["source/pside.json", data(JSON.stringify({name: account}))],
+      ["source/app.toml", data("account = " + JSON.stringify(account) + '\n[pages]\nentry = "ui/main.tsx"\n')],
       ["source/ui/main.tsx", data('export const version = ' + (revision === previous ? 1 : 2) + ';')],
     ]);
     return {cid:revision || latest,latest,files,history:[{version:previous,label:"Previous preview",source:"publisher"}]};
@@ -274,6 +276,15 @@ async function bundleStore(source, schemas) {
 
 async function bundleUI(app,account,modules) {
   const { rollup } = await import("./sdk/rollup.mjs");
+  // A data: iframe has no base URL, SDK assets or permission to run Wasm.
+  // Parse the fixed demonstration with the installed reader in the worker.
+  // Never use the candidate's code or Wasm to compute this plan.
+  let demo;
+  if (app==="pside") {
+    const {projectPlan}=await import("./app-plan.mjs");
+    const inputs=new Map(Object.entries(demoFiles()).map(([path,text])=>[path,utf8.encode(text)]));
+    demo=JSON.stringify(projectPlan(inputs));
+  }
   const input=app==="pside"?"desk.mjs":"app.js";
   const common="/common/common-lib.js";
   const bundle=await rollup({
@@ -296,6 +307,20 @@ async function bundleUI(app,account,modules) {
       load(name){
         if(name===common)
           return "const plugin=("+simulation.toString()+")("+JSON.stringify(app)+","+JSON.stringify(account)+");export const clientPlugin=()=>plugin,dock={open(){}};";
+        if(demo && name==="app-plan.mjs")return `
+          export function projectPlan(){return ${demo}}
+          export function readToml(){throw Error("The demo contains no Cargo projects.")}`;
+        if(demo && name==="project.mjs")return `
+          export async function localInput(path) {
+            const result=await fetch(path);
+            if (!result.ok) throw Error("Unavailable in the preview");
+            return new Uint8Array(await result.arrayBuffer());
+          }
+          export function createProject(){throw Error("The nested IDE displays a sample project.")}`;
+        if(demo && name==="sdk-identity.mjs")return `
+          function unavailable(){throw Error("SDK verification is unavailable in a nested preview.")}
+          export const core={handle:unavailable,verify:unavailable};
+          export {unavailable as profileIdentity,unavailable as inventoryBytes};`;
         if(name==="disabled-sdk")return `
           const disabled=()=>{throw Error("The nested IDE has no access to an SDK.")};
           export {disabled as parse, disabled as compileQuery, disabled as loadSchema, disabled as readAnswer,
@@ -336,13 +361,14 @@ function documentFor(app, assets, code, b64) {
   const policy = "default-src 'none';script-src data:;style-src data: 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none';connect-src 'none';frame-src 'none';worker-src 'none';object-src 'none'";
   const raw=decode.decode(assets.get("index.html"));
   const head = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer">';
-  const start="("+before.toString()+")("+JSON.stringify(app)+");"+(app==="pside"?"("+example.toString()+")();":"");
+  const start="("+before.toString()+")("+JSON.stringify(app)+");"+(app==="pside"?"("+example.toString()+")("+JSON.stringify(demoFiles())+");":"");
   if (app==="github" && assets.has("icon.svg")) {
     // React sets the image's src after mount, outside the HTML below.
     const url = icon("icon.svg");
     code = code.replace(/(["'])\.\/icon\.svg\1/g, () => JSON.stringify(url));
   }
   const html = raw.replace(/<!doctype html>/i,"")
+    .replace(/(\s)autofocus(?=\s|>)/gi,"$1")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"")
     .replace(/<meta\b[^>]*name=["']pside-host["'][^>]*>/gi,"")
     .replace(/href=(["'])(?:\.?\/)?([\w-]+\.css)\1/g,(_,q,name)=>'href="'+style(name)+'"')

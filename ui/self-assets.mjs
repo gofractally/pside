@@ -1,5 +1,6 @@
 // Bootstrap toolchains are authenticated SDK inputs. Projects cannot supply
 // SDK binaries or select a compiler, encoder or executable on the host.
+import { inventoryBytes, core } from "./sdk-identity.mjs";
 import { localInput } from "./project.mjs";
 import { safePath } from "./files.mjs";
 
@@ -28,7 +29,7 @@ async function compressionTool() {
 
 // A bounded read followed by immediate compression keeps raw Cargo libraries
 // out of the build result. Encoding runs in the same Wasm module on both hosts.
-export async function sdkAssets(out, add, log) {
+export async function sdkAssets(out, add, log, extend) {
   const compress = await (encoder ??= compressionTool());
   const index = await localInput("sdk/self-assets.json");
   const { format, inputs } = JSON.parse(decode(index));
@@ -38,7 +39,7 @@ export async function sdkAssets(out, add, log) {
   async function emit(path, bytes) {
     const dest = "site/" + path;
     const hash = await sha256(bytes);
-    hashes.set(path, { hash, size:bytes.length });
+    hashes.set(path, { hash, size:bytes.length, handle:core.handle(bytes) });
     if (bytes.length > 131072) {
       const packed = compress(bytes, { quality:3 });
       if (packed.length < bytes.length) return add(dest + ".br", packed);
@@ -69,18 +70,20 @@ export async function sdkAssets(out, add, log) {
     const names = lists.get("sdk/" + group + "-inputs.json");
     if (!Array.isArray(names) || names.length !== new Set(names).size)
       throw Error("Invalid SDK driver list " + group);
-    const rows = [];
+    const rows = [], entries = [];
     for (const path of names.toSorted()) {
       const item = hashes.get(path);
       const bytes = out.get("site/" + safePath(path));
       if (!item && !bytes) throw Error("Missing SDK driver " + path);
       rows.push([path, item?.hash ?? await sha256(bytes)]);
+      entries.push([path, {handle:item?.handle ?? core.handle(bytes),bytes:item?.size ?? bytes.length}]);
     }
     await emit("sdk/" + group + ".lock", json({
-      format:1, profile:"pside-" + group,
-      algorithm:"sha256-file-list-v1", sdk:await sha256(encode(JSON.stringify(rows))),
+      format:2, profile:"pside-" + group, sdk:await sha256(encode(JSON.stringify(rows))),
+      handle:core.handle(inventoryBytes("pside-" + group,entries)),
     }));
   }
+  if (extend) await extend(emit,hashes);
   return hashes;
 }
 
@@ -94,12 +97,12 @@ export async function ideOffline(out, worker, input, assets) {
   const html = online.replace(/<meta name="(?:pside-host|psibase-plugins)" [^>]+>/g,"")
     .replace("<head>", '<head><meta name="pside-offline" content="local">');
   const files = [];
-  const paths = [...out.keys()].filter(n => n.startsWith("site/") && !n.startsWith("site/sdk/")).map(n=>n.slice(5));
+  const paths = [...out.keys()].filter(n => n.startsWith("site/") && !/^site\/(?:sdk|units)\//.test(n)).map(n=>n.slice(5));
   for (const path of [...paths, ...assets.keys()].sort()) {
-    if (!/^(?:[a-z0-9-]+\.(?:mjs|css)|mark\.svg|(?:examples|templates|sdk)\/.+)$/.test(path)) continue;
+    if (!/^(?:[a-z0-9-]+\.(?:mjs|css)|mark\.svg|(?:reader|files-handle)\.wasm|(?:examples|templates|sdk|units)\/.+)$/.test(path)) continue;
     const row = assets.get(path), bytes = out.get("site/" + path);
-    const group = /^sdk\/cpp\/(fs|wasi)\.mjs$/.test(path) ? "web"
-      : path.match(/^sdk\/(rust|cargo|cpp)\//)?.[1] ?? "web";
+    const group = /^(?:units\/)?sdk\/cpp\/(fs|wasi)\.mjs$/.test(path) ? "web"
+      : path.match(/^(?:units\/)?sdk\/(rust|cargo|cpp)\//)?.[1] ?? "web";
     files.push([path.split("/").map(encodeURIComponent).join("/"), row?.hash ?? await sha256(bytes), row?.size ?? bytes.length, group]);
   }
   const version = await sha256(encode(JSON.stringify({html,files,worker})));

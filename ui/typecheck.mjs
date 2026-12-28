@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 // The editor, agents, browser build worker and clpsi all consume the same
 // in-memory project. No tsconfig, plugins, filesystem access or module loading
 // from the project. Only SDK code can run in the language worker.
@@ -33,7 +34,7 @@ const declaration=p=>/\.d\.[cm]?ts$/.test(p);
 
 async function environment(project,artifacts,build) {
   let source=new Map(project);
-  const manifest=JSON.parse(decode(source.get("pside.json")));
+  const manifest=projectPlan(source).manifest;
   const app=manifest.selfHost?.app;
   const [ts,declarations]=await compiler();
   if(ts.sys)throw Error("Expected a browser-only TypeScript compiler.");

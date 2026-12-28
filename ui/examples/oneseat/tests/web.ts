@@ -32,7 +32,13 @@ test("Seat rules", "Rejects an unknown action", () => {
 });
 
 test("Workshop", "Starts available with both guests and an announced status", () => {
-  equal(find("h1").innerText.replace(/\s+/g, " "), "Linocut workshop");
+  // A hidden runner frame can omit the line break from innerText.
+  const heading = find("h1");
+  equal(heading.childNodes.length, 3);
+  equal(heading.firstChild?.textContent, "Linocut");
+  equal(heading.childNodes[1].nodeName, "BR");
+  equal(heading.lastChild?.textContent, "workshop");
+  equal(find("article").getAttribute("aria-label"), "Linocut workshop");
   equal(find("small").textContent, "Print studio");
   equal(find("#owner").textContent, "Available");
   equal(find("#owner").getAttribute("aria-labelledby"), "seat-label");

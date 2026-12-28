@@ -1,16 +1,15 @@
+import { projectPlan } from "./app-plan.mjs";
+import { editDependency } from "./app-edit.mjs";
 // Runtime dependencies are public account names, never package installs.
 // A runtime declaration and a pinned compile-time contract serve different purposes.
 import { linkedAccounts } from "./account-api.mjs";
+import { checkDependencies, dependencyTool } from "./dependency-reads.mjs";
 import {
-  dependencyTool,
   readLock,
-  checkDependencies,
   describeCheck,
 } from "./interface-project.mjs";
 import { vendorLibrary, libraryPlan } from "./project-libraries.mjs";
 import { safePath, fingerprint } from "./files.mjs";
-const object = (value) =>
-  value && typeof value === "object" && !Array.isArray(value);
 const valid = (name) =>
   typeof name === "string" &&
   /^[a-z][a-z0-9-]{0,23}(?:\+[1-9]\d{0,2})?$/.test(name) &&
@@ -28,126 +27,28 @@ const description = (service, client) => {
     : "Declared by this project. No reference is available in this SDK.";
 };
 
-// Run only after JSON.parse. Track object keys to refuse ambiguous edits,
-// including equivalent escaped keys which JSON.parse silently overwrites.
-// Preserve all bytes outside the dependencies map (including large numbers).
-function span(text, path) {
-  const stack = [];
-  let start,
-    end,
-    found = false,
-    pending = false;
-  for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"(?:\s*:)?|[{}[\]]/g)) {
-    const t = m[0];
-    if (t[0] === '"') {
-      if (!t.endsWith(":")) continue;
-      const key = JSON.parse(t.slice(0, -1)),
-        scope = stack.at(-1);
-      requireValid(
-        !scope.has(key),
-        "Resolve duplicate keys in " + path + " first.",
-      );
-      scope.add(key);
-      if (stack.length === 1 && key === "dependencies") pending = true;
-    } else if (t === "{" || t === "[") {
-      if (pending) {
-        found = true;
-        start = m.index;
-        pending = false;
-      }
-      stack.push(new Set());
-    } else {
-      if (found && stack.length === 2 && end === undefined) end = m.index + 1;
-      stack.pop();
-    }
-  }
-  return { start, end };
-}
-
-function encodeManifest(text, path, deps) {
-  const { start, end } = span(text, path);
-  const indent = text.match(/\n([ \t]+)"/)?.[1] || "  ";
-  const nl = text.includes("\r\n") ? "\r\n" : "\n";
-  const value = JSON.stringify(
-    Object.fromEntries(deps),
-    null,
-    indent,
-  ).replaceAll("\n", nl + indent);
-  const next =
-    start === undefined
-      ? text.slice(0, text.lastIndexOf("}")).trimEnd() +
-        "," +
-        nl +
-        indent +
-        '"dependencies": ' +
-        value +
-        nl +
-        text.slice(text.lastIndexOf("}"))
-      : text.slice(0, start) + value + text.slice(end);
-  return new TextEncoder().encode(next);
-}
-
 export function dependencyPicker({
   files,
   index = {},
   clients = {},
   parts = [],
 }) {
-  const paths = ["psibase.json", "release/psibase.json"].filter((path) =>
-    files.has(path),
+  const path = "app.toml";
+  requireValid(files.has(path), "Add app.toml to this project first.");
+  const snapshot = files.get(path).slice();
+  const {app} = projectPlan(files);
+  requireValid(valid(app.account), "Set a valid app account in app.toml first.");
+  const entries = new Map(
+    app.dependencies.filter(d => !d.byBuild).map(d => [d.account, d]),
   );
-  requireValid(
-    paths.length === 1,
-    paths.length
-      ? "Resolve the two psibase.json files before editing dependencies."
-      : "Add psibase.json to this project first.",
-  );
-  const path = paths[0],
-    snapshot = files.get(path).slice();
-  let app, text;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(snapshot);
-    app = JSON.parse(text);
-  } catch {
-    throw Error("Fix the JSON in " + path + " before editing dependencies.");
-  }
-  requireValid(
-    object(app) && valid(app.account),
-    "Set a valid app account in " + path + " first.",
-  );
-  span(text, path);
-  const entries = new Map();
-  const deps = Object.hasOwn(app, "dependencies") ? app.dependencies : {};
-  requireValid(
-    object(deps) || Array.isArray(deps),
-    "Use a dependency map or an array of accounts in " + path + ".",
-  );
-  // An older list has no place for a reason. Migrate to the native map
-  // when an edit is saved. Duplicate spellings must never lose metadata.
-  for (const [raw, meta] of Array.isArray(deps)
-    ? deps.map((n) => [n, {}])
-    : Object.entries(deps)) {
-    const name = typeof raw === "string" && raw.replace(/^@/, "");
-    requireValid(
-      valid(name) &&
-        object(meta) &&
-        (meta.reason == null || typeof meta.reason === "string") &&
-        (meta.schema == null ||
-          (typeof meta.schema === "string" &&
-            /^[\da-f]{64}$/i.test(meta.schema))),
-      "Fix the dependency entries in " + path + " before editing them.",
-    );
-    requireValid(
-      !entries.has(name),
-      "Resolve duplicate declarations of @" + name + " in " + path + ".",
-    );
-    entries.set(name, meta);
-  }
+  for (const name of entries.keys())
+    requireValid(valid(name), "Fix the dependency account " + name + " in app.toml first.");
   const linked = new Map(
     linkedAccounts(files, parts, index).map((row) => [row.name, row]),
   );
   const owned = new Set([
     app.account,
+    ...app.dependencies.filter(d => d.byBuild).map(d => d.account),
     ...parts
       .filter((p) => ["service", "query", "verify"].includes(p.role))
       .map((p) => p.account),
@@ -196,9 +97,7 @@ export function dependencyPicker({
     requireValid(
       bytes?.length === snapshot.length &&
         bytes.every((b, i) => b === snapshot[i]) &&
-        !files.has(
-          paths[0] === "psibase.json" ? "release/psibase.json" : "psibase.json",
-        ),
+        !files.has("psibase.json") && !files.has("release/psibase.json"),
       "The project changed. Reopen dependencies before saving.",
     );
     const next = new Map(entries);
@@ -214,12 +113,15 @@ export function dependencyPicker({
       );
       const purpose = reason.trim();
       requireValid(
-        [...purpose].length <= 160 && !/[\x00-\x1f\x7f-\x9f]/.test(purpose),
-        "Use up to 160 characters on one line.",
+        purpose && [...purpose].length <= 160 && !/[\x00-\x1f\x7f-\x9f]/.test(purpose),
+        "Describe the purpose in 1 to 160 characters on one line.",
       );
-      next.set(name, purpose ? { reason: purpose } : {});
+      next.set(name, { reason: purpose });
     }
-    files.set(path, encodeManifest(text, path, next));
+    const draft = new Map(files);
+    editDependency(draft, name, next.get(name)?.reason ?? null);
+    projectPlan(draft);
+    files.set(path, draft.get(path));
     return path;
   }
   return { path, account: app.account, rows, apply };
@@ -599,7 +501,7 @@ export function showDependencies({
         ? "Add declaration"
         : "Add dependency";
       const prompt = el("label", "dep-purpose", "Purpose ");
-      prompt.append(el("span", "dep-muted", "(optional)"));
+      prompt.append(el("span", "dep-muted", "(required)"));
       const input = el("input");
       input.placeholder = "How your app uses this account";
       input.value = drafts.get(name) || "";

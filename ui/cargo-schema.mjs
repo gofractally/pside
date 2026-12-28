@@ -32,7 +32,7 @@ pub extern "C" fn pside_schema(index: u32) -> u64 {
         3 => Rpc::query_sdl().unwrap().into_bytes(),
         4 => service::<App>(vec![], Some(Rpc::SERVICE)),
         5 => service::<Rpc>(vec![], None),
-        ${verify ? '6 => service::<Verify>(vec!["isVerify".to_owned()], None),' : ""}
+        ${verify ? '6 => service::<Verify>(vec![], None),' : ""}
         7 => psio::to_ijson(&App::ui_events_schema().unwrap()).into_bytes(),
         _ => return 0,
     };
@@ -54,7 +54,7 @@ const pathsByIndex = [
   ["schema/node.graphql"],
   ["schema/tickets.json"],
   ["schema/tickets-rpc.json"],
-  ["schema/verify-tkt.json"],
+  ["schema/tickets-validate.json"],
   ["schema/tickets.ui-events.json"],
 ];
 export const schemaPaths = Object.freeze(pathsByIndex.flat().sort());
@@ -82,7 +82,7 @@ function validate(index, bytes, account, path) {
     return;
   }
   const doc = JSON.parse(content);
-  const service = [account, account + "+1", "verify-tkt", account][index - 4];
+  const service = [account, account + "+1", account + "+255", account][index - 4];
   const schema = index === 7 ? doc : doc?.schema;
   if (
     schema?.service !== service ||

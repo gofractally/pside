@@ -1,3 +1,5 @@
+import { readToml } from "./app-plan.mjs";
+import { retarget } from "./app-edit.mjs";
 // Account choice is separate from publication. Always rebuild the source
 // snapshot after changing its address; never edit a compiled release.
 import { browserUploadIssue, serviceModules } from "./publish.mjs";
@@ -5,22 +7,14 @@ import { markdown } from "./doc-markdown.mjs";
 import { byteCount } from "./files.mjs";
 const decoder = new TextDecoder();
 const text = (files, path) => decoder.decode(files.get(path));
-const sourceManifest = (files) =>
-  files.has("psibase.json") ? "psibase.json" : "release/psibase.json";
 function hasServices(build) {
   return [...build.files.keys()].some((path) => path.startsWith("server/"));
 }
 export function addressLocked(build) {
   const app = JSON.parse(text(build.files, "psibase.json"));
-  const project = JSON.parse(text(build.files, "source/pside.json"));
-  return (
-    hasServices(build) ||
-    !!project.cargo ||
-    Object.keys(app.code ?? {}).length > 0 ||
-    project.components?.some((part) =>
-      ["service", "query", "verify"].includes(part.role),
-    ) === true
-  );
+  const project = readToml(build.files.get("source/app.toml"));
+  return hasServices(build) || Object.keys(app.code ?? {}).length > 0 ||
+    ["service", "query", "validate", "index", "nodelocal"].some(k => Object.hasOwn(project, k));
 }
 export function rebindProject(files, build, account) {
   if (addressLocked(build))
@@ -32,38 +26,12 @@ export function rebindProject(files, build, account) {
     account.includes("--")
   )
     throw Error("Choose a primary app account.");
-  const manifest = sourceManifest(files);
-  const updates = [];
-  function update(path, edit) {
-    const raw = text(files, path);
-    if (raw !== text(build.files, "source/" + path))
-      throw Error("The source changed. Build again to review it.");
-    const value = JSON.parse(raw);
-    if (!edit(value)) return;
-    const indentation = raw.match(/\n([ \t]+)"/)?.[1] ?? 0;
-    const json = JSON.stringify(value, null, indentation).replaceAll(
-      "\n",
-      raw.includes("\r\n") ? "\r\n" : "\n",
-    );
-    updates.push([
-      path,
-      new TextEncoder().encode(json + (raw.match(/\s+$/)?.[0] ?? "")),
-    ]);
-  }
-  update(manifest, (app) => {
-    if (app.account !== build.account)
-      throw Error("Check the account in " + manifest + ".");
-    app.account = account;
-    return true;
-  });
-  update("pside.json", (project) => {
-    const parts =
-      project.components?.filter((p) => p.account === build.account) ?? [];
-    for (const part of parts) part.account = account;
-    return parts.length > 0;
-  });
-  for (const [path, bytes] of updates) files.set(path, bytes);
-  return updates.map(([path]) => path);
+  if (text(files, "app.toml") !== text(build.files, "source/app.toml"))
+    throw Error("The source changed. Build again to review it.");
+  if (readToml(files.get("app.toml")).account !== build.account)
+    throw Error("Check the account in app.toml.");
+  retarget(files, account);
+  return ["app.toml"];
 }
 
 const $ = (id) => document.getElementById(id);
@@ -245,7 +213,7 @@ export function deployment({
         ". " +
         (modules.length ? "This installs on-chain code and schemas for " +
           modules.map(m => "@" + m.target).join(" and ") +
-          (modules.length === 2 ? ". The +1 account must belong to this app and will be created if needed to serve queries. " : ". ") : "") +
+          (modules.some(m => m.sub) ? ". The listed subaccounts must belong to this app and will be created if needed. " : ". ") : "") +
         "Check for secrets before signing.";
       $("confirm").hidden = false;
       $("confirmLabel").hidden = !state.local;

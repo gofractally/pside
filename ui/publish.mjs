@@ -2,7 +2,7 @@
 // and has neither a Home session nor access to the local signing bridge.
 import { accountNumber, accountName } from "./sdk/account-codec.mjs";
 import { byteCount, fingerprint } from "./files.mjs";
-import { checkReleaseDependencies } from "./interface-project.mjs";
+import { checkReleaseDependencies } from "./dependency-reads.mjs";
 
 const parse = (files, path) => {
   if (!files.has(path)) throw Error("Missing " + path);
@@ -19,39 +19,41 @@ function field(value, max) {
     new TextEncoder().encode(value).length <= max
   );
 }
-// The owner signs only for its primary service and its delegated +1
-// query. In particular a second primary (e.g. a verifier) needs its own release.
+// The manifest alone assigns code. Require a unique target and matching
+// schema for each compiled service before opening any signing flow.
 export function serviceModules(files, account) {
   const app = parse(files, "psibase.json");
   const code = app.code === undefined ? {} : app.code;
-  const paths = [...files.keys()].filter((p) => p === "server" || p.startsWith("server/"));
   if (!code || typeof code !== "object" || Array.isArray(code))
     throw Error("Invalid service mapping in psibase.json.");
-  const n = Object.keys(code).length;
-  if (n === 0 && !paths.length) return [];
-  if (n < 1 || n > 2 || app.account !== account || paths.length !== n * 2)
-    throw Error("Declare the service and optional +1 query in psibase.json and include their matching Wasm and schema files.");
+  for (const file of files.keys())
+    if (file.startsWith("server/") && file !== "server/nodelocal.wasm" &&
+      (file.endsWith(".wasm.br") || (file.endsWith(".wasm") && !Object.hasOwn(code,file))))
+      throw Error("Unmapped or compressed service " + file);
   const owner = accountNumber(account);
-  if (!owner || owner & 255n) throw Error("Select a primary app account.");
-  let schemas = 0;
-  return ["service", "query"].slice(0, n).map((role, sub) => {
-    const stem = "server/" + role;
-    const name = stem + ".wasm";
+  if (Object.keys(code).length && (app.account !== account || !owner || owner & 255n))
+    throw Error("Select the primary account this application was built for.");
+  const used = new Set();
+  return Object.entries(code).map(([name,suffix]) => {
+    if (!/^server\/[^/]+\.wasm$/.test(name) || /^server\/(?:service|query|validate|index\d+|nodelocal)\.wasm$/.test(name))
+      throw Error("Use a project-specific name under server/ for " + name);
+    if (typeof suffix!=="string" || (suffix!=="" && !/^\+[1-9]\d{0,2}$/.test(suffix)))
+      throw Error("Invalid account mapping for " + name);
+    const sub=Number(suffix);
+    if (sub>255 || used.has(sub)) throw Error("Duplicate or invalid target " + suffix);
+    used.add(sub);
     const wasm = files.get(name);
-    const text = files.get(stem + ".schema.json");
-    if (code[name] !== (sub ? "+1" : "") || !wasm || !text ||
-      ![0,97,115,109,1,0,0,0].every((b, i) => wasm[i] === b))
-      throw Error("Check " + name + ", its schema and account mapping.");
-    if ((schemas += text.length) > 256 * 1024)
-      throw Error("Combined service schemas must fit in 256 KiB.");
-    const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(text);
+    const path = name.slice(0,-5)+".schema.json";
+    const text = files.get(path);
+    if (!wasm || !text || ![0,97,115,109,1,0,0,0].every((b,i)=>wasm[i]===b))
+      throw Error("Check " + name + " and " + path);
+    const source = new TextDecoder("utf-8",{fatal:true}).decode(text);
     const schema = JSON.parse(source);
-    const suffix = sub ? "+1" : "";
-    if (![account + suffix, accountName(owner) + suffix].includes(schema?.service)
-      || !schema.types || !schema.actions || (sub && !schema.actions.serveSys))
-      throw Error("Check the account and actions in " + stem + ".schema.json.");
-    return { sub, name, wasm, source, target: account + (sub ? "+1" : "") };
-  });
+    if (![account+suffix, accountName(owner)+suffix].includes(schema?.service) ||
+      !schema.types || !schema.actions || (sub===1 && !schema.actions.serveSys) ||
+      (sub===255 && !schema.actions.verifySys)) throw Error("Check the account and actions in " + path);
+    return {sub,name,wasm,source,target:account+suffix};
+  }).sort((a,b)=>a.sub-b.sub);
 }
 
 export function listing(files, account) {
@@ -129,7 +131,7 @@ export async function publishWithHome(
   check();
   if (hash !== (await fingerprint(files))) throw Error("The release changed. Review it again.");
   check();
-  progress(files.has("server/service.wasm")
+  progress([...files.keys()].some(p=>p.startsWith("server/")&&p.endsWith(".wasm"))
     ? "Review the service code, schemas and listing in the App Store…"
     : "Approve the listing and site in the App Store…");
   const cid = await plugin.callAs(account, "publishListing", {

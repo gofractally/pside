@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 // A debug module belongs to one lab session only. Keep release and Verify
 // paths independent, including compiler cache keys and package manifests.
 import { safePath } from "./files.mjs";
@@ -13,7 +14,7 @@ function read(project, name) {
 }
 
 export function debugTargets(project) {
-  const m = JSON.parse(utf8.decode(read(project, "pside.json")));
+  const m = projectPlan(project).manifest;
   if (!m.cargo) {
     return ["cpp", "rust"]
       .filter((lang) => m[lang])
@@ -42,7 +43,7 @@ export function debugTargets(project) {
       target:
         role === "plugin"
           ? "client/client-plugin.wasm"
-          : safePath("server/" + account + ".wasm"),
+          : safePath("server/" + account.replace(/\+1$/, "-query").replace(/\+255$/, "-validate") + ".wasm"),
     }));
 }
 
@@ -96,7 +97,7 @@ export async function compileDebug(
     : targets[0];
   if (!item) throw Error("No matching Rust or C++ debug target.");
   const { language, role, source } = item;
-  const m = JSON.parse(utf8.decode(read(project, "pside.json")));
+  const m = projectPlan(project).manifest;
   const inputs = sourceLayout(project);
   const app = JSON.parse(utf8.decode(read(inputs, "release/psibase.json")));
   checkComponents(inputs, m, app.account);
@@ -123,7 +124,7 @@ export async function compileDebug(
       const { generateBindings } = await import("./interface-bindings.mjs");
       const { compileCppService } = await import("./cpp-service.mjs");
       const own = generateBindings(
-        read(files, "schema/" + app.account + ".json"),
+        metadata.get("service.schema.json"),
       );
       wasm = await compileCppService(bound, source, log, undefined, own, true);
     } else {

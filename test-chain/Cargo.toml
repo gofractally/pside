@@ -16,8 +16,8 @@ serde.workspace = true
 serde_json.workspace = true
 wasmi = { version = "=2.0.5", default-features = false, features = ["stable", "simd", "std", "portable-dispatch", "validate", "deterministic", "prefer-btree-collections"] }
 miniz_oxide = "0.8"
-psibase_client_plugin = { path = "../../../../rust/psibase_client_plugin" }
-tickets-core = { path = "../../Tickets/core", version = "0.29.0" }
+psibase_client_plugin = { workspace = true }
+tickets-core = "0.29.0"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 ecdsa = { version = "0.16", default-features = false, features = ["verifying"] }
 

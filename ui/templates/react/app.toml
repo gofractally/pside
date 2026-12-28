@@ -1,0 +1,10 @@
+account = "__ACCOUNT__"
+
+[pages]
+entry = "src/main.tsx"
+
+[pages.policy]
+style-src = "'self'"
+img-src = "'self'"
+frame-src = "'self'"
+form-action = "'none'"

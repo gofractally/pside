@@ -63,7 +63,7 @@ fn request(
         (_, true) => ("POST", "/pql", "application/octet-stream"),
         (_, false) => ("GET", "/pql-schema", ""),
     };
-    let request_bytes = body.as_ref().map_or(0,Vec::len);
+    let request_bytes = body.as_ref().map_or(0, Vec::len);
     let req = HttpRequest {
         host: format!("{service}.psibase.io"),
         method: method.into(),
@@ -89,8 +89,16 @@ fn request(
     let reply = psio::from_pssz::<Option<HttpReply>>(&call.rets[0])
         .map_err(err)?
         .ok_or_else(|| "Missing RPC response".to_owned())?;
-    let kind = match path {"/pql"=>"pql", "/pql-schema"=>"schema", _=>"graphql"};
-    vm.meter.borrow_mut().queries.push((format!("{service}+1 {kind}"),request_bytes,reply.body.len()));
+    let kind = match path {
+        "/pql" => "pql",
+        "/pql-schema" => "schema",
+        _ => "graphql",
+    };
+    vm.meter.borrow_mut().queries.push((
+        format!("{service}+1 {kind}"),
+        request_bytes,
+        reply.body.len(),
+    ));
     Ok(reply)
 }
 

@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 // Same project, catalog, constrained operations and checks as the editor. No shell.
 import { parseArgs } from "node:util";
 import { dirname, resolve, sep } from "node:path";
@@ -157,7 +158,7 @@ export async function main(argv) {
     if (parent === source || parent.startsWith(source + sep))
       throw Error("Choose an output outside the source project.");
   }
-  if (v.project && !project.has("pside.json"))
+  if (v.project && !project.has("app.toml"))
     throw Error("Point --project at a PsiDE source project.");
   const signal = AbortSignal.timeout(60 * 60_000),
     log = (s) =>
@@ -178,8 +179,8 @@ export async function main(argv) {
         sdk,
       });
       const service =
-        tree.has("pside.json") &&
-        JSON.parse(new TextDecoder().decode(tree.get("pside.json"))).cargo ===
+        tree.has("app.toml") &&
+        projectPlan(tree).manifest.cargo ===
           "funding-v1" &&
         built.files.has("server/give.wasm")
           ? await testFunding(built.files, log)
@@ -278,7 +279,7 @@ export async function main(argv) {
   }
   if (v.tool === "apply_patch") {
     const draft = applyPatch(project, v.query);
-    if (!draft.has("pside.json")) throw Error("Keep the project manifest.");
+    if (!draft.has("app.toml")) throw Error("Keep the project manifest.");
     await createTree(resolve(v.output), draft);
     return output({ message: "Patched a new draft.", output: v.output });
   }

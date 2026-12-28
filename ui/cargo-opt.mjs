@@ -1,5 +1,6 @@
 // The version and feature list follow cargo-psibase's optimize() in
 // rust/cargo-psibase/src/main.rs. Changing optimizers changes service bytes.
+import { buildThreads, compilerTask, isolatedJob } from "./build-jobs.mjs";
 import { MemFS } from "./sdk/rust/fs.mjs";
 import { WASI, ExitError } from "./sdk/rust/wasi.mjs";
 import { bytes } from "./sdk/input.mjs";
@@ -75,15 +76,41 @@ async function tool() {
   return compiler;
 }
 
-export async function optimizeService(input) {
+export function optimizeService(input) {
+  return compilerTask(async () => {
+    // The worker receives no parent environment or thread budget. It
+    // invokes the single-core Binaryen pass locally and cannot spawn.
+    if (globalThis.process?.versions?.node && buildThreads() > 1) {
+      const result = await isolatedJob({kind:"optimize", input});
+      if (result?.error) throw Error(result.error);
+      if (result) return result.data;
+    }
+    return optimizeHere(input);
+  });
+}
+
+// Validate a service without changing the linker output or running a
+// second optimizer pass. This runs inside the existing compiler job.
+export async function validateService(input) {
   if (!(input instanceof Uint8Array) || input.length < 8)
     throw Error("Expected a linked service module.");
+  const features = optimizationFlags.filter((s) => s.startsWith("--enable-"));
+  await invoke(await compiler(), ["/input.wasm", ...features], input);
+}
+
+function compiler() {
   optimizer ??= tool().catch((error) => {
     optimizer = undefined;
     throw error;
   });
+  return optimizer;
+}
+
+async function optimizeHere(input) {
+  if (!(input instanceof Uint8Array) || input.length < 8)
+    throw Error("Expected a linked service module.");
   const { output } = await invoke(
-    await optimizer,
+    await compiler(),
     ["/input.wasm", ...optimizationFlags, "-o", "/output.wasm"],
     input,
   );

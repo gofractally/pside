@@ -5,21 +5,18 @@ import { readFileSync, readdirSync } from "node:fs";
 const root = new URL("../", import.meta.url);
 const bytes = path => readFileSync(new URL(path, root));
 const data = path => JSON.parse(bytes(path).toString("utf8"));
-const listing = "release/appstore/";
+const listing = "appstore/";
 const images = listing + "img/";
 
 test("lock selects the SDK for this entry", () => {
-  const project = data("pside.json");
   const lock = data("pside.lock");
-  assert.equal(lock.format, 1);
-  assert.equal(lock.profile, project.rust ? "pside-rust" : project.cpp ? "pside-cpp" : "pside-web");
-  assert.equal(lock.algorithm, "sha256-file-list-v1");
-  assert.match(lock.sdk, /^[a-f0-9]{64}$/);
+  assert.equal(lock.profile, "pside-web");
+  assert.match(lock.handle, /^b[a-z2-7]+$/);
 });
 
 test("store text stays within budget", () => {
-  assert.ok(bytes("release/profile.json").length <= 16384);
-  const profile = data("release/profile.json");
+  assert.ok(bytes("profile.json").length <= 16384);
+  const profile = data("profile.json");
   for (const [value, limit] of [[profile.name, 40], [profile.summary, 100]]) {
     assert.ok(value.trim() && Buffer.byteLength(value) <= limit);
     assert.doesNotMatch(value, /[\r\n]/);
@@ -30,7 +27,7 @@ test("store text stays within budget", () => {
     assert.equal(url.protocol, "https:");
     assert.ok(url.hostname.includes(".") && profile.links.source.length <= 200);
   }
-  for (const path of [listing + "listing.md", "release/terms-of-service.md"]) {
+  for (const path of [listing + "listing.md", "terms-of-service.md"]) {
     const file = bytes(path);
     assert.ok(file.length <= 32768 && file.toString("utf8").trim(), path);
   }

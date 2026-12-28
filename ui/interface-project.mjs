@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 // Shared driver for the editor, clpsi and agent. Only explicit resolution
 // and target checks consult a catalog. The build consumes snapshot bytes.
 import { bytes } from "./sdk/input.mjs";
@@ -179,7 +180,7 @@ export async function pinInterface(
 function lineNumber(code, index) {
   return code.slice(0, index).split("\n").length;
 }
-export function callSites(files, account) {
+export function callSites(files, account, manifest) {
   // Diagnostics only. This is never the authority for reducing a declared
   // dependency. Explicit typed requirements still apply to indirect calls.
   const id = account.replaceAll("-", "_");
@@ -197,7 +198,7 @@ export function callSites(files, account) {
     "g",
   );
   const sites = [];
-  const manifest = files.has("pside.json") ? json(files.get("pside.json")) : {};
+  manifest ??= files.has("app.toml") ? projectPlan(files).manifest : {};
   for (const [path, data] of files) {
     if (!/\.(?:rs|cpp|hpp|h)$/.test(path) || path.startsWith("deps/")) continue;
     if (
@@ -242,8 +243,8 @@ async function liveSelection(account, item, api) {
   return { plugin: known.plugin, schema: await sha256(binary), signatures };
 }
 function missingInterfaces(files, lock) {
-  if (!files.has("pside.json")) return [];
-  const manifest = json(files.get("pside.json"));
+  if (!files.has("app.toml")) return [];
+  const {app, manifest} = projectPlan(files);
   const server = (manifest.components ?? []).filter((c) =>
     ["service", "query", "verify"].includes(c.role),
   );
@@ -258,13 +259,31 @@ function missingInterfaces(files, lock) {
       )
       .flatMap((c) => c.dependencies ?? []),
   );
+  // An app.toml relationship may be a client RPC or a hosted image.
+  // A pinned interface is always checked, including indirect calls. Also
+  // reject orphaned contracts and recognizable calls without a pin.
+  for (const {account,byBuild} of app.dependencies)
+    if (!byBuild) required.add(account);
+  for (const path of files.keys()) {
+    const match = /^deps\/([^/]+)\/contract\.json$/.exec(path);
+    if (match) required.add(accountName(match[1]));
+  }
   return [...required]
     .filter((a) => !owned.has(a) && !Object.hasOwn(lock.interfaces, a))
+    .filter((a) => files.has(contractPath(a)) || callSites(files, a, manifest).length)
     .sort();
 }
 export async function resolveInterfaces(files, { partial = false } = {}) {
   const lock = readLock(files);
-  const missing = missingInterfaces(files, lock);
+  // The native starter can pin interfaces before the service or page
+  // exists. Validate every binding and scan the available source in this
+  // case. A complete build must always validate the entire project.
+  const missing = partial ? [] : missingInterfaces(files, lock);
+  let draft;
+  if (partial) {
+    try { draft = projectPlan(files).manifest; }
+    catch { draft = {}; }
+  }
   assert(
     partial || !missing.length,
     "Pin the missing service interfaces in Dependencies: " + missing.join(", "),
@@ -274,7 +293,7 @@ export async function resolveInterfaces(files, { partial = false } = {}) {
   for (const [account, item] of Object.entries(sorted(lock.interfaces))) {
     await contract(files, account, item);
     const bindings = generateBindings(files.get(contractPath(account)));
-    const sites = callSites(files, account);
+    const sites = callSites(files, account, draft);
     for (const site of sites)
       assert(
         item.methods.includes(site.method),

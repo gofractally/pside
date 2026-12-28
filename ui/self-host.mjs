@@ -40,7 +40,7 @@ export function validateHost(files, manifest, config) {
   }
 }
 
-async function gitOffline(out, worker, html, add) {
+export async function gitOffline(out, worker, html, add) {
   if (!html.includes("<head>") || html.includes("git-offline"))
     throw Error("Expected Git's unassembled HTML entry point.");
   const offline = html.replace("<head>", '<head>\n    <meta name="git-offline" content="true" />');

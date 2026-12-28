@@ -1,7 +1,6 @@
-// The source tree is the user's snapshot. Only these files become static
-// release inputs. Leave legacy layouts alone and reject ambiguous overlays.
+import { projectPlan } from "./app-plan.mjs";
+import { staticOutput } from "./app-kit.mjs";
 const destinations = new Map([
-  ["psibase.json", "psibase.json"],
   ["appstore/profile.json", "profile.json"],
   ["appstore/terms.md", "terms-of-service.md"],
   ["appstore/listing.md", "appstore/listing.md"],
@@ -18,26 +17,24 @@ export function releasePath(path) {
 }
 
 export function sourceLayout(files) {
-  if (!files.has("psibase.json")) return files;
-  if (!files.has("ui/index.html") || files.has("index.html"))
-    throw Error("Use ui/index.html for an application project.");
-  const inputs = new Map();
-  for (const [name, data] of files) {
-    if (name.startsWith("release/"))
-      throw Error(
-        "Remove the old release/ tree before using the application layout.",
-      );
-    const output = releasePath(name);
-    if (!output && name.startsWith("appstore/"))
-      throw Error("Unrecognized App Store file " + name);
-    const path = output
-      ? "release/" + output
-      : name === "ui/index.html"
-        ? "index.html"
-        : name;
-    if (inputs.has(path)) throw Error("Duplicate input for " + path);
-    inputs.set(path, data);
+  const {app} = projectPlan(files);
+  const inputs = new Map(files);
+  const out = staticOutput(app,files);
+  for (const [name,data] of files) {
+    if (name.startsWith("release/") || /^ui\/_(?:csp|spa)$/.test(name))
+      throw Error("Remove " + name + " and describe the deployment in app.toml.");
+    const dest = releasePath(name);
+    if (dest && dest !== name) {
+      if (out.has(dest)) throw Error("Duplicate input for " + dest);
+      out.delete(name);
+      out.set(dest,data);
+    }
   }
+  if (files.has("ui/index.html")) {
+    if (files.has("index.html")) throw Error("Choose one index.html.");
+    inputs.set("index.html",files.get("ui/index.html"));
+  }
+  for (const [name,data] of out) inputs.set("release/"+name,data);
   return inputs;
 }
 

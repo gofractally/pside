@@ -105,7 +105,7 @@ impl Runtime {
             for (name, bytes) in project {
                 let id = Account::from_exact(name).map_err(|e| e.to_string())?.value;
                 if replace_tickets {
-                    if !matches!(name.as_str(), "tickets" | "tickets+1" | "verify-tkt")
+                    if !matches!(name.as_str(), "tickets" | "tickets+1" | "tickets+255")
                         || !vm.modules.contains_key(&id)
                     {
                         return Err("Unsupported replacement".into());
@@ -173,13 +173,38 @@ impl Runtime {
         s.limiter(|h| &mut h.limits);
         s.set_fuel(500_000_000).map_err(|e| e.to_string())?;
         for a in actions {
-            match invoke(
+            // Each proof runs in a fresh checker instance, with the pin's
+            // proof memory ceiling. No proof gets service state or side effects.
+            let checker = a.service == account!("tickets+255");
+            if checker {
+                let h = s.data_mut();
+                h.instances.remove(&a.service.value);
+                h.handles.remove(&a.service.value);
+                h.limits = StoreLimitsBuilder::new()
+                    .memory_size((psibase::WasmConfigRow::DEFAULT_PROOF_PAGES as usize) << 16)
+                    .instances(24)
+                    .table_elements(65536)
+                    .build();
+            }
+            let outcome = invoke(
                 s.as_context_mut(),
                 a.sender.value,
                 a.service.value,
                 a.method.value,
                 &a.rawData,
-            ) {
+            );
+            if checker {
+                s.data_mut().limits = StoreLimitsBuilder::new()
+                    .memory_size(32 << 20)
+                    .instances(24)
+                    .table_elements(65536)
+                    .build();
+            }
+            match outcome {
+                Ok(ret) if checker && ret.value != [1] => {
+                    s.data_mut().execution.rejected = Some("the claim's code did not accept the proof".into());
+                    break;
+                }
                 Ok(ret) => s.data_mut().execution.rets.push(ret.value),
                 Err(err) => {
                     let h = s.data();
@@ -193,7 +218,11 @@ impl Runtime {
         let h = s.into_data();
         let mut meter = self.meter.borrow_mut();
         for (id, handles) in h.handles {
-            meter.rows.entry(Account::new(id).to_string()).or_default().add(&handles.1.into_inner());
+            meter
+                .rows
+                .entry(Account::new(id).to_string())
+                .or_default()
+                .add(&handles.1.into_inner());
         }
         if h.execution.rejected.is_none() {
             meter.events(&h.execution.events);
@@ -215,6 +244,14 @@ fn invoke(
     }
     let name = Account::new(id);
     let method_name = Method::new(method);
+    // The checker sees its code ID as its service number. Its account
+    // name is only the lookup key of this sandbox's installed module.
+    let guest_id = if name == account!("tickets+255") {
+        let row = crate::checker_row(&s.data().state).map_err(bad)?;
+        let id = psibase::code_id(&row.codeHash);
+        if id == [0;8] { return Err(bad("missing checker id")); }
+        u64::from_le_bytes(id)
+    } else { id };
     s.data_mut()
         .execution
         .trace
@@ -256,11 +293,19 @@ fn invoke(
             .modules
             .get(&id)
             .ok_or_else(|| bad(format!("No module for {name}")))?;
+        // Follow psinode_native::db_mode::starting_handles. Checker
+        // code has no access to any database or service at all.
+        let mut handles = Handles::default();
+        if name != account!("tickets+255") {
+            let own = id.to_be_bytes();
+            handles.open(0, own.to_vec(), 3).map_err(bad)?;
+            handles.open(0, own[..7].to_vec(), 1).map_err(bad)?;
+        }
+        s.data_mut().handles.insert(id, handles);
         let inst = vm.linker.instantiate_and_start(&mut s, module)?;
-        s.data_mut().handles.insert(id, Handles::default());
         s.data_mut().instances.insert(id, inst);
         inst.get_typed_func::<u64, ()>(&s, "start")?
-            .call(&mut s, id)?;
+            .call(&mut s, guest_id)?;
         inst
     };
     let ptr = if args.is_empty() {
@@ -283,7 +328,7 @@ fn invoke(
     } else {
         instance
             .get_typed_func::<(u64, u64, u64, u32, u32), ()>(&s, "called")?
-            .call(&mut s, (sender, id, method, ptr, args.len() as u32))?;
+            .call(&mut s, (sender, guest_id, method, ptr, args.len() as u32))?;
     }
     s.data_mut().depth -= 1;
     Ok(std::mem::replace(&mut s.data_mut().current, old))
@@ -368,7 +413,11 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
     // The observer receives a temporary read-only window on this call's
     // linear memory. No wider host state or chain handle crosses the ABI.
     #[cfg(all(feature = "debug-hooks", target_arch = "wasm32"))]
-    abi!("__pside_debug", |c: C, site: i32, reg: i32, bits: i64| -> R<()> {
+    abi!("__pside_debug", |c: C,
+                           site: i32,
+                           reg: i32,
+                           bits: i64|
+     -> R<()> {
         #[link(wasm_import_module = "pside")]
         unsafe extern "C" {
             fn observe(site: i32, reg: i32, bits: i64, ptr: *const u8, len: usize);
@@ -387,6 +436,14 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
     #[cfg(feature = "live")]
     abi!("commitSubjective", || -> R<i32> {
         Err(bad("No subjective transactions"))
+    });
+    // Like block replay this deterministic sandbox never consults
+    // wall time. The bounded Wasmi store enforces its own fuel ceiling.
+    abi!("setMaxCpuTime", |c: C, _ns: u64| -> R<()> {
+        if c.data().current.service != account!("transact").value {
+            return Err(bad("privileged setMaxCpuTime"));
+        }
+        Ok(())
     });
     abi!("abortMessage", |mut c: C, p: u32, n: u32| -> R<()> {
         if n > 4096 {
@@ -421,7 +478,9 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
                   d: u32,
                   size: i32|
      -> R<i64> {
-        if (sender != c.data().current.service
+        if c.data().current.service == account!("tickets+255").value
+            || id == account!("tickets+255").value
+            || (sender != c.data().current.service
             && c.data().current.service != account!("transact").value)
             || flags != 0
             || c.data().in_alloc
@@ -462,6 +521,9 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
         buckets(c.data_mut())?.0.open_at(h, prefix, m).map_err(bad)
     });
     abi!("kvClose", |mut c: C, h: u32| -> R<()> {
+        if h < 2 {
+            return Err(bad("cannot close a starting handle"));
+        }
         buckets(c.data_mut())?.0.close(h).map_err(bad)
     });
     abi!("exportHandles", |mut c: C, p: u32, n: u32| -> R<()> {
@@ -566,6 +628,9 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
         if c.data().sequence_taken >= 1024 {
             return Err(bad("transaction sequence limit"));
         }
+        if c.data().current.service == account!("tickets+255").value {
+            return Err(bad("checker cannot allocate sequence"));
+        }
         c.data_mut().sequence_taken += 1;
         let state = &mut c.data_mut().state;
         if state.count >= 1 << 24 {
@@ -582,6 +647,9 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
      -> R<()> {
         charge(c.data_mut(), n)?;
         let service = c.data().current.service;
+        if service == account!("tickets+255").value {
+            return Err(bad("checker cannot emit events"));
+        }
         let bytes = read(&c, p, n)?;
         c.data_mut().execution.events.push((service, kind, bytes));
         Ok(())

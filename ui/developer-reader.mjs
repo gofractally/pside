@@ -96,8 +96,9 @@ function inspect(release) {
   const schemas = (release.schemas || []).filter(path => !path.startsWith("source/"));
   const paths = schemas.filter(path => /^schema\/[^/]+\.json$/.test(path) || /^server\/[^/]+\.schema\.json$/.test(path));
   // Prefer the primary service to its +1 query helper and duplicate exports.
-  const primary = "schema/" + account + ".json";
-  paths.sort((a,b) => Number(b === primary) - Number(a === primary));
+  const rank = path => path === "server/" + account + ".schema.json" ? 2 :
+    path === "schema/" + account + ".json" ? 1 : 0;
+  paths.sort((a,b) => rank(b) - rank(a));
   for (const origin of paths.slice(0, 64)) {
     try {
       const raw = JSON.parse(read(files.get(origin)));

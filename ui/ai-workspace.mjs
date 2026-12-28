@@ -1,7 +1,10 @@
+import { projectPlan, readToml } from "./app-plan.mjs";
+import { editDependency } from "./app-edit.mjs";
 import { feedback } from "./efficiency.mjs";
 // Browser-safe tools. A project is an in-memory snapshot, never a path on the host.
 import { safePath, textFile, byteCount } from "./files.mjs";
 import { localInput } from "./project.mjs";
+import { exampleSource } from "./example-source.mjs";
 import { catalogPages, readStore } from "./store-read.mjs";
 import { decodeChecks } from "./prompt.mjs";
 import { diffText } from "./git-diff.mjs";
@@ -206,21 +209,12 @@ export async function workspaceIndex(network = "", signal) {
         );
         if (!meta)
           throw Error("No public source for this listed app. Try api or docs.");
-        const root = "examples/" + safePath(id) + "/";
-        files = new Map(
-          await Promise.all(
-            meta.files
-              .filter((f) => textFile(f))
-              .map(async (f) => [
-                safePath(f),
-                await localInput(root + safePath(f)),
-              ]),
-          ),
-        );
-        if (JSON.parse(fileText(files, "psibase.json")).account !== id)
+        files = await exampleSource(meta);
+        if (readToml(files.get("app.toml")).account !== id)
           throw Error("Snapshot account mismatch.");
-        source =
-          "SDK source for listed @" + id + " · live revision unconfirmed";
+        source = meta.source
+          ? meta.source.repository + "@" + meta.source.commit + " · SDK snapshot, live revision unconfirmed"
+          : "SDK source for listed @" + id + " · live revision unconfirmed";
       }
       item = { files, source };
       exampleCache.set(id, item);
@@ -368,7 +362,7 @@ export function projectTool(tree, tool, network, base = tree) {
 const patched = Symbol("patch");
 export function applyPatch(tree, patch, baseline = tree) {
   const changes = patchFiles(tree, patch, fileText);
-  if (changes.get("pside.json") === null)
+  if (changes.get("app.toml") === null)
     throw Error("Keep the project manifest.");
   return editProject(
     tree,
@@ -384,7 +378,7 @@ export function editProject(tree, edits, baseline = tree) {
     const path = safePath(edit.path);
     if (
       !textFile(path) ||
-      /^(?:sdk|deps|release\/site|generated|target|server|schema|node_modules)\/|(?:^|\/)generated\/|(?:^|\/)(?:_csp|_spa|pside\.lock|dependencies\.lock|psibase\.json|credentials|secrets?)$/.test(
+      /^(?:sdk|deps|release\/site|generated|target|server|schema|node_modules)\/|(?:^|\/)generated\/|(?:^|\/)(?:_csp|_spa|pside\.lock|dependencies\.lock|psibase\.json|pside\.json|build-profiles\.json|credentials|secrets?)$/.test(
         path,
       )
     )
@@ -424,6 +418,14 @@ export function editProject(tree, edits, baseline = tree) {
       );
     if (!clean(value) || value.includes("\0") || value.length > 750000)
       throw Error("Unsupported text or credential in " + path);
+    if (path === "app.toml") {
+      const previous = current == null ? {} : readToml(enc.encode(current));
+      const draft = readToml(enc.encode(value));
+      if ((current != null && draft.account !== previous.account) ||
+          JSON.stringify(previous.pages?.policy) !== JSON.stringify(draft.pages?.policy) ||
+          JSON.stringify(previous.dependencies) !== JSON.stringify(draft.dependencies))
+        throw Error("Keep the account and page policy intact. Use the dependencies tool to edit account links.");
+    }
     next.set(path, enc.encode(value));
   }
   if (byteCount(next) > 32 * 1024 * 1024 || next.size > 4096)
@@ -453,10 +455,10 @@ export async function manageDependencies(
   const read = ["list", "bindings", "check"].includes(action);
   if (!read && (readOnly || !["add", "update", "remove"].includes(action)))
     throw Error("Use a read-only dependency action: list, check or bindings.");
-  if (!read && !tree.has("pside.json"))
+  if (!read && !tree.has("app.toml"))
     throw Error("Write the project manifest before editing dependencies.");
   if (path) safePath(path);
-  const { dependencyTool } = await import("./interface-project.mjs");
+  const { dependencyTool } = await import("./dependency-reads.mjs");
   const { message, files, report } = await dependencyTool(new Map(tree), {
     action,
     account: account?.replace(/^@/, ""),
@@ -494,15 +496,7 @@ export async function manageDependencies(
         /[\x00-\x1f]/.test(reason)
       )
         throw Error("Provide one short reason for a named dependency.");
-      const manifest = JSON.parse(decode(tree.get("psibase.json")));
-      manifest.dependencies = {
-        ...manifest.dependencies,
-        [name]: { ...manifest.dependencies?.[name], reason },
-      };
-      files.set(
-        "psibase.json",
-        enc.encode(JSON.stringify(manifest, null, 2) + "\n"),
-      );
+      editDependency(files, name, reason);
     }
   }
   return { message: message.slice(start(offset)), files, report };
@@ -517,19 +511,21 @@ async function initialize(tree, account) {
     account.startsWith("x-")
   )
     throw Error("Supply account, a primary lowercase account name.");
-  const policy =
-    "default-src 'self';script-src 'self' 'wasm-unsafe-eval';worker-src 'self';style-src 'self' 'unsafe-inline';img-src 'self' data:;connect-src 'self';frame-src supervisor.{{root}} vault.{{root}};frame-ancestors 'self' home.{{root}};base-uri 'none';form-action 'none';object-src 'none';";
-  tree.set(
-    "psibase.json",
-    enc.encode(
-      JSON.stringify(
-        { account, site: { "single-page": false, "content-policy": policy } },
-        null,
-        2,
-      ) + "\n",
-    ),
-  );
-  tree.set("ui/_csp", enc.encode(policy));
+  if (tree.has("app.toml")) {
+    if (readToml(tree.get("app.toml")).account !== account)
+      throw Error("The account must match app.toml.");
+    return;
+  }
+  tree.set("app.toml", enc.encode(`account = "${account}"
+
+[pages]
+entry = "ui/main.tsx"
+
+[pages.policy]
+script-src = "'self' 'wasm-unsafe-eval'"
+worker-src = "'self'"
+form-action = "'none'"
+`));
 }
 export function changed(before, after) {
   return diffPaths(before, after);
@@ -542,7 +538,7 @@ export function agentContext(tree, task, index, history = [], active = "") {
   const entries = names
     .filter(
       (n) =>
-        ["pside.json", "psibase.json", "release/psibase.json"].includes(n) ||
+        n === "app.toml" ||
         active === n ||
         words.some((w) => n.toLowerCase().includes(w)),
     )
@@ -602,12 +598,12 @@ ${extra}
 {"tool":"exec_command","cmd":"rg -n 'transfer|buy' -g '*.rs' | head -n 20"} inspects the snapshot. Use pwd, ls, tree, find -name, rg --files, grep, cat, nl, sed -n '1,80p', head, tail, wc -l, git status/diff/log/show/branch. No shell. Paths and workdir are relative. rg supports literal alternatives, anchors and -w. Use -F for punctuation. read_file takes path, line and lines. After build, read generated files with scope "artifacts". Use {"tool":"typecheck"} for strict TypeScript diagnostics. {"tool":"verify"} compares the last successful build to a clean rebuild, or two clean builds if needed.
 {"tool":"apply_patch","patch":"*** Begin Patch\\n*** Update File: ui/main.tsx\\n@@\\n-old line\\n+new line\\n*** End Patch"} applies exact lines atomically in the draft. Use a space for context. Add File uses + lines. Delete File and Move to are supported. Supply account for a new project. Review with git diff, test and finish.
 {"tool":"intellisense","kind":"definition","path":"ui/main.tsx","line":8,"column":5} queries TypeScript. Use one-based positions or a zero-based UTF-16 offset. Other kinds are diagnostics, hover, references, completions and rename. For rename supply newName and review proposed edits before apply_patch. Run typecheck after edits.
-{"tool":"dependencies","action":"list"} shows locked dependencies. Use check or bindings with account, language and optional path. For an authorized draft edit, use add, update or remove with account and optional methods. On add/update supply a short reason to declare the dependency for review in psibase.json. Never edit the lock directly.
+{"tool":"dependencies","action":"list"} shows locked dependencies. Use check or bindings with account, language and optional path. For an authorized draft edit, use add, update or remove with account and optional methods. On add/update supply a short reason to declare the dependency for review in app.toml. Never edit the lock directly.
 {"tool":"change","account":"your-account","message":"Summary","edits":[{"path":"path","content":"entire new file"},{"path":"existing","find":"unique exact text","replace":"new text"}]}. This builds and tests, then finishes on success. Use tool "write" with the same arguments to save without finishing. "test" builds the draft. You can correct diagnostics. "answer" with "message" is for questions only. Produce valid compact JSON, escaping newlines. At most 4096 output tokens per call.
-For web-only apps start with an empty project. Choose a lowercase account on your first write. PsiDE supplies psibase.json, ui/_csp and pside.lock only. These three files are managed by PsiDE and cannot be edited. Author pside.json with name and entry (relative TSX path), ui/index.html with root div and module script src pointing to the entry from /, and all implementation files. Import CSS locally. React, react-dom/client and @psibase/common-lib are installed. The SDK only exports these lucide-react icons: ArrowLeft ArrowUpRight CalendarDays CalendarPlus Camera Check CheckCircle2 ChevronRight MapPin Plus QrCode ScanLine Search Send Tag Ticket TicketCheck Trash2 UserCircle2 UserPlus WifiOff X XCircle. No npm downloads. UI checks are a JSON array of arrays. On change use the top-level field "checks":[["","#id","exact text"],["#button","#id","updated text"]]. The IDE appends to tests/ui.json. Never edit existing tests directly. A web build only bundles the frontend. Simply declaring a plugin component or writing Rust does not compile it. Service and plugin builds require one of the SDK's pinned Cargo profiles. Disclose any unmet requirements in your message. The test sandbox is offline. Never fake production capabilities.
+The only source manifest is app.toml. Its top-level account, role tables and [pages] describe the project. Never add a build command or author generated deployment JSON, Wasm, schemas or SDK locks. For web-only apps start with an empty project. Choose a lowercase account on your first write. PsiDE supplies app.toml with [pages] entry = "ui/main.tsx" and pins pside.lock. Keep the account and page policy fixed. Write ui/index.html with a root div and module script src="/ui/main.tsx", ui/main.tsx and all implementation files. Import CSS locally. React, react-dom/client and @psibase/common-lib are installed. The SDK only exports these lucide-react icons: ArrowLeft ArrowUpRight CalendarDays CalendarPlus Camera Check CheckCircle2 ChevronRight MapPin Plus QrCode ScanLine Search Send Tag Ticket TicketCheck Trash2 UserCircle2 UserPlus WifiOff X XCircle. No npm downloads. UI checks are a JSON array of arrays. On change use the top-level field "checks":[["","#id","exact text"],["#button","#id","updated text"]]. The IDE appends to tests/ui.json. Never edit existing tests directly. A web build only bundles the frontend. Simply declaring a plugin component or writing Rust does not compile it. Service and plugin builds require one of the SDK's pinned Cargo profiles. Disclose any unmet requirements in your message. The test sandbox is offline. Never fake production capabilities.
 `;
   return {
-    intro: intro + index.guide,
+    intro: intro + index.guide + "\nBuild for the pinned Psibase runtime. Use typed client plugins, prepared PQL, PSSZ and scoped live queries. Check the installed account schema before calling a method. Use the SDK to generate psibase.json code targets, project-named server Wasm, and adjacent raw .schema.json files from reflection. The primary service runs at the application account, queries at +1 and an optional validator at +255. Never hand-edit a lock to evade a mismatch. Rebuild source, verify cleanly and exercise the deployed services on an isolated target chain before claiming runtime compatibility. Ask before any live deployment.",
     limit,
     task,
     history: history.slice(-6),
@@ -951,7 +947,9 @@ export async function runAgent({
         if (a.action !== "init" || current.size)
           throw Error("Use native init only on an empty project.");
         const { configureNative } = await import("./native-profile.mjs");
-        const { project, inputs } = await configureNative(a.account, a.title);
+        // The optional manifest name is a code file stem. Keep the user's
+        // display title in workspace metadata and use account-based outputs.
+        const { project, inputs } = await configureNative(a.account);
         await initialize(project, a.account);
         signal.throwIfAborted();
         title = string(a.title, 50) || a.account;
@@ -1222,16 +1220,14 @@ export async function runAgent({
       }
       if (
         (!tree.size || !current.has("pside.lock")) &&
-        next.has("pside.json")
+        next.has("app.toml")
       ) {
-        const m = JSON.parse(fileText(next, "pside.json"));
-        const kind = m.cargo
-          ? "cargo"
-          : m.cpp
-            ? "cpp"
-            : m.rust
-              ? "rust"
-              : "web";
+        // Web drafts may be saved before their first entry file exists.
+        const source = readToml(next.get("app.toml"));
+        const m = source.service || next.has(source.pages?.entry)
+          ? projectPlan(next).manifest : source;
+        const kind = m.format === "units-v1" ? "units" :
+          m.cargo ? "cargo" : m.cpp ? "cpp" : m.rust ? "rust" : "web";
         next.set("pside.lock", await localInput("sdk/" + kind + ".lock"));
         title = string(m.name, 50) || title;
       }

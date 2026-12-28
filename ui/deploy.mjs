@@ -1,6 +1,7 @@
 // Node 22+. Only deploy a finished, dedicated release directory. Keep signing
 // keys outside it. The CLI reads PSIBASE_TOKEN from its environment.
-import { createHash } from "node:crypto";
+import { deployedCodeHash } from "./code-hash.mjs";
+export { deployedCodeHash };
 import { listing, serviceModules } from "./publish.mjs";
 import { spawn } from "node:child_process";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
@@ -99,7 +100,7 @@ async function inspect(root, account) {
     if (path === "psibase.json" || path === "profile.json" || path === "server" || path.startsWith("server/"))
       meta.set(path, await readFile(join(root, path)));
   const modules = serviceModules(meta, account).map(({ wasm, ...part }) => ({
-    ...part, codeHash: createHash("sha256").update(wasm).digest("hex"),
+    ...part, codeHash: deployedCodeHash(wasm),
   }));
   return { files: files.size, bytes, modules, meta };
 }
@@ -109,11 +110,11 @@ export function installationActions(account, folder, expected, modules) {
   const actions = [];
   const add = (service, method, data, sender = account) =>
     actions.push({ sender, service, method, data });
-  if (modules.length === 2) {
-    const name = account + "+1";
+  for (const { sub, target: name } of modules) {
+    if (sub === 0) continue;
     add("accounts", "preapproveAcc", { name });
     add("auth-delg", "newAccount", { name, owner: account, mode: "matchExisting" });
-    add("http", "registerServer", { server: name });
+    if (sub === 1) add("http", "registerServer", { server: name });
   }
   for (const { target, codeHash } of modules)
     add("setcode", "authCode", { service: target, codeHash, vmType: 0, vmVersion: 0 });

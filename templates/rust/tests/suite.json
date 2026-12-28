@@ -1,0 +1,5 @@
+{
+  "entry": "tests/web.ts",
+  "html": "ui/index.html",
+  "rust": "services/__MODULE__.rs"
+}

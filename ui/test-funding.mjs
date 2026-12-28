@@ -299,9 +299,9 @@ function scenario() {
 /** Run the service built from the current project in an isolated sandbox. */
 export async function testFunding(outputs, log = () => {}) {
   const install = [];
-  for (const account of ["give", "give+1"]) {
-    const code = outputs.get("server/" + account + ".wasm");
-    check(code?.length, "Missing server/" + account + ".wasm");
+  for (const [account, path] of [["give","server/give.wasm"], ["give+1","server/give-query.wasm"]]) {
+    const code = outputs.get(path);
+    check(code?.length, "Missing " + path);
     install.push({ account, wasm: hex(code), sha256: await sha(code) });
   }
   const schema = outputs.get("client-plugin/api/node.bin");

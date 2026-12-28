@@ -29,7 +29,7 @@ function rank(path) {
   )
     return 0;
   if (
-    /(?:^|\/)(?:CMakeLists\.txt|package\.json|pside\.json|psibase\.json)$/i.test(
+    /(?:^|\/)(?:CMakeLists\.txt|package\.json|app\.toml)$/i.test(
       path,
     )
   )

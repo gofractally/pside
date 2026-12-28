@@ -27,10 +27,10 @@ function modulePath(code, key, aliases) {
 
 async function compile(map, manifest, log) {
   const inputs = new Map(map);
-  inputs.set("pside.json",json(manifest));
+  // Synthetic sub-bundles use compiler settings supplied by the SDK.
   inputs.set("release/psibase.json",json({account:"appstore"}));
   inputs.set("index.html",encode('<html><head></head><body><script type="module" src="/'+manifest.entry+'"></script></body></html>'));
-  return (await build(inputs, log)).files;
+  return (await build(inputs, log, undefined, manifest)).files;
 }
 
 export async function buildAppStoreUI(source, artifacts, log = () => {}) {

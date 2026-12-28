@@ -1,7 +1,9 @@
+import { projectPlan } from "./app-plan.mjs";
 // Locked, offline Cargo profile. The SDK's unit graph is resolved on the chain
 // maintainer's side. Only the checked-in local packages are compiled here.
 // rustc, its nested proc macros and the service linker all run as Wasm.
-import { buildThreads, schedule, isolatedRustc } from "./build-jobs.mjs";
+import { rustReleaseFlags } from "./rust.mjs";
+import { buildThreads, schedule, isolatedRustc, compilerTask } from "./build-jobs.mjs";
 import { MemFS } from "./sdk/rust/fs.mjs";
 import { WASI, ExitError } from "./sdk/rust/wasi.mjs";
 import { bytes } from "./sdk/input.mjs";
@@ -108,6 +110,17 @@ class CargoWasi extends bufferedWasi(WASI) {
     }
   }
 }
+// JS receives Wasm i32 values as signed numbers. In Preview 1 the i32
+// arguments are addresses, lengths, descriptors or flags. A compiler heap
+// above 2 GiB can otherwise pass a negative offset to a typed array. Leave
+// i64 arguments (including signed file offsets) as BigInts.
+export function unsignedWasiArgs(api) {
+  for (const [name, call] of Object.entries(api)) {
+    if (typeof call !== "function") continue;
+    api[name] = (...args) => call(...args.map((arg) =>
+      typeof arg === "number" ? arg >>> 0 : arg));
+  }
+}
 function execute(module, fs, args, env = [], isCompiler = false) {
   let messages = "";
   const onLine = (line) => {
@@ -144,6 +157,7 @@ function execute(module, fs, args, env = [], isCompiler = false) {
     }
     return 0;
   };
+  unsignedWasiArgs(api);
   const task = new WebAssembly.Instance(module, imports);
   wasi.bind(task);
   let error;
@@ -174,7 +188,10 @@ export function compilerVolume(fs, inputs) {
   for (const [path, entry] of fs.entries)
     if (path !== "/out" && !path.startsWith("/out/") &&
         path !== "/tmp" && !path.startsWith("/tmp/"))
-      job.entries.set(path, entry);
+      // Tracking a cache miss installs temporary getters. Concurrent
+      // compilers must never share these mutable file descriptors.
+      job.entries.set(path, entry.kind === "file" &&
+        Object.getOwnPropertyDescriptor(entry, "data")?.writable ? {...entry} : entry);
   for (const path of inputs) job.writeFile(path, fs.readFile(path));
   return job;
 }
@@ -256,7 +273,7 @@ export async function resolveUnits(project, graph, tools) {
   // Targets bind the source layout to the external SDK dependency graph.
   // Resolve no user-supplied ../ paths in the compiler's virtual filesystem.
   const sdk = JSON.parse(text.decode(await read("targets.json")));
-  const manifest = JSON.parse(text.decode(project.get("pside.json")));
+  const manifest = projectPlan(project).manifest;
   const native = manifest.cargo === nativeProfile;
   const funding = native || manifest.cargo === fundingProfile;
   const account = native ? nativeName(manifest.components.find(c=>c.role==="service").account) : funding ? "give" : "tickets";
@@ -475,7 +492,7 @@ async function mount(fs, graph, projectRoot, attempt) {
 // Only these files enter the compiler filesystem. The preview cache uses
 // exactly the same predicate, including files read by Rust macros.
 export const isCargoSource = (path) =>
-  /^(?:Cargo\.toml$|pside\.(?:json|lock)$|dependencies\.lock$|[a-z][a-z0-9]*_package\.rs$|tests\/.+\.rs$|(?:services|shared|client|cli|core|verify|service|query-service|client-plugin|cli-view|libraries|deps)\/)/.test(
+  /^(?:Cargo\.toml$|app\.toml$|pside\.lock$|dependencies\.lock$|[a-z][a-z0-9]*_package\.rs$|tests\/.+\.rs$|(?:services|shared|client|cli|core|verify|service|query-service|client-plugin|cli-view|libraries|deps)\/)/.test(
     path,
   );
 export async function loadClang(load = bytes) {
@@ -493,7 +510,7 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
   const tools = await cargoTools();
   const graph = JSON.parse(text.decode(await read("manifest.json")));
   const units = await resolveUnits(project, graph, tools);
-  const settings=JSON.parse(text.decode(project.get("pside.json")));
+  const settings=projectPlan(project).manifest;
   const account=settings.cargo===nativeProfile ? nativeName(settings.components.find(c=>c.role==="service").account) : settings.cargo===fundingProfile?"give":"tickets";
   const funding=account!=="tickets";
   const projectRoot = funding ? "/work/"+account[0].toUpperCase()+account.slice(1) : root;
@@ -505,6 +522,11 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
 // Use the same sandbox, toolchain verification, proc-macro host and linker
 // for additional SDK profiles. The trusted profile resolves the unit graph
 // and selects the files visible to rustc before calling this entry point.
+export function canShareCompiler(host) {
+  return !!host.process?.versions?.v8 ||
+    /\b(?:Chrome|Chromium)\/\d+/.test(host.navigator?.userAgent ?? "");
+}
+
 export async function lockedDriver({
   project, projectRoot, graph, units, tools, log, attempt = {}, cache, debugCrates,
   account, source = isCargoSource,
@@ -525,6 +547,11 @@ export async function lockedDriver({
       return b;
     }),
   ]);
+  // V8 can safely reuse the compiled compiler within a pass. On WebKit,
+  // sharing one module across LLVM jobs can crash the worker during linking,
+  // even before the second API pass. Give other engines their own module
+  // per crate, keeping the exact same verified bytes, flags and file system.
+  const reuseModule = canShareCompiler(globalThis);
   let compiler, dispatch = false;
   let width = debugCrates || attempt.observe ? 1 : buildThreads();
   const workspace = tools.manifests([
@@ -549,6 +576,12 @@ export async function lockedDriver({
     outDir = "/out",
   }) {
     const crate = name.replaceAll("-", "_");
+    // Only the wrapper links the final Wasm. Never forward arbitrary metadata as flags.
+    const stack = type === "cdylib" && deps.service?.startsWith("@")
+      ? units.get(deps.service.slice(1))?.package?.metadata?.psibase?.["stack-size"] : undefined;
+    if (stack !== undefined)
+      failUnless(Number.isInteger(stack) && stack > 0 && stack <= 0xffffffff && stack % 16 === 0,
+        "Invalid Psibase stack-size. Use a positive multiple of 16.");
     const parts = pkgVersion.split(".");
     const kv = {
       RUST_SYSROOT: "/sysroot",
@@ -591,10 +624,14 @@ export async function lockedDriver({
       "--crate-type",
       type,
       "-Clink-arg=--import-undefined",
-      debug ? "-Copt-level=0" : "-Copt-level=s",
-      "-Ccodegen-units=1",
-      "-Cembed-bitcode=no",
-      ...(debug ? ["-Cdebuginfo=2", "-Cdwarf-version=4", "-Cstrip=none"] : ["-Cstrip=symbols"]),
+      ...(stack === undefined ? [] : ["-Clink-arg=-z", "-Clink-arg=stack-size=" + stack]),
+      // A debug session needs conventional object files throughout the local
+      // graph so that stepping into another crate keeps its original layout.
+      ...(debugCrates
+        ? ["-Ccodegen-units=1", "-Cembed-bitcode=no", ...(debug
+            ? ["-Copt-level=0", "-Cdebuginfo=2", "-Cdwarf-version=4", "-Cstrip=none"]
+            : ["-Copt-level=s", "-Cstrip=symbols"])]
+        : rustReleaseFlags(type)),
       "-Cpanic=abort",
       "--color=never",
       "-Ldependency=/deps",
@@ -618,22 +655,24 @@ export async function lockedDriver({
     args.push(entry, "-o", output);
     const job = compilerVolume(fs, inputs);
     const env = Object.entries(kv).map((a) => a.join("="));
-    const compile = async () => {
-      log("rustc  " + name + " · " + type);
-      const module = await (compiler ??= WebAssembly.compile(compilerBytes));
-      let result;
-      try {
-        if (dispatch && width > 1) {
-          result = await isolatedRustc(module, job, args, env, output, attempt);
-          if (!result) {
+    const compile = async (tracing) => {
+      log("rustc  " + name + " · " + type + (!debugCrates && type === "cdylib" ? " · linker LTO" : ""));
+      const module = await (reuseModule
+        ? (compiler ??= WebAssembly.compile(compilerBytes))
+        : WebAssembly.compile(compilerBytes));
+      const result = await compilerTask(async () => {
+        try {
+          if (dispatch && width > 1) {
+            const data = await isolatedRustc(module, job, args, env, output, attempt, tracing);
+            if (data) return data;
             if (width > 1) log("Cargo  Compiler workers unavailable. Continuing serially.");
             width = 1;
           }
+          execute(module, job, args, env, true);
+        } catch (e) {
+          throw Error(name + "\n" + e.message, { cause: e });
         }
-        if (!result) execute(module, job, args, env, true);
-      } catch (e) {
-        throw Error(name + "\n" + e.message, { cause: e });
-      }
+      });
       const data = result ?? job.readFile(output);
       failUnless(!attempt.missing && data?.length, "rustc did not produce " + output);
       if (type !== "rlib")
@@ -656,8 +695,7 @@ export async function lockedDriver({
     units,
     fs,
     tools,
-    // A new module per pass avoids a WebKit LLVM SSAUpdater trap on the
-    // second API compilation. Keep the exact checked bytes and the VFS.
+    // Release the previous pass before compiling the regenerated API.
     nextPass() {
       compiler = undefined;
     },

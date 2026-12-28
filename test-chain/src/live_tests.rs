@@ -24,7 +24,7 @@ fn native_step(s: &mut Option<Session>, reference: &Reference, index: usize) -> 
         .claims
         .iter()
         .zip(&step.proofs)
-        .map(|(c, p)| json!({"service":c.service.to_string(),"claim":hx(&c.rawData),"proof":p}))
+        .map(|(c, p)| json!({"service":"tickets+255","claim":hx(&c.rawData),"proof":p}))
         .collect::<Vec<_>>();
     let now = s.as_ref().unwrap().state.clock;
     let out = request(
@@ -92,7 +92,7 @@ fn live_transfer_admission_and_rollback() {
     assert!(win["trace"]
         .as_array()
         .unwrap()
-        .contains(&json!("verify-r1.verifysys")));
+        .contains(&json!("tickets+255.verifysys")));
     let receipt = read(
         &mut s,
         "door",
@@ -156,7 +156,7 @@ fn rebuilt_services_are_scoped_to_one_boot() {
     let mut modules: Slots = [
         &include_bytes!("../kit/tickets.z")[..],
         &include_bytes!("../kit/tickets+1.z")[..],
-        &include_bytes!("../kit/verify-tkt.z")[..],
+        &include_bytes!("../kit/tickets+255.z")[..],
     ]
     .map(|file| miniz_oxide::inflate::decompress_to_vec_zlib(file).unwrap());
 

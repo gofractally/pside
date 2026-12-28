@@ -1,3 +1,4 @@
+import { readToml } from "./app-plan.mjs";
 import { attachDocs } from "./doc-reference.mjs";
 // API data belongs to the network SDK. Never fetch or instantiate a plugin
 // named by an imported project, and never put reference files in a release.
@@ -23,10 +24,13 @@ const record = (map, key) =>
 const accountPattern = /^[a-z][a-z0-9-]{0,23}(?:\+[1-9]\d{0,2})?$/;
 const packages = { httpserver: "http", verifyr1: "verify-r1" };
 export function linkedAccounts(files, parts = [], index = {}) {
-  const manifest = files.has("psibase.json")
-    ? "psibase.json"
-    : "release/psibase.json";
-  const app = decode(files.get(manifest));
+  const manifest = "app.toml";
+  let app;
+  try {
+    if (files.has(manifest)) app = readToml(files.get(manifest));
+  } catch {
+    // Keep pinned interfaces browsable during an incomplete edit.
+  }
   const owned = new Set([
     app?.account,
     ...parts
@@ -62,10 +66,8 @@ export function linkedAccounts(files, parts = [], index = {}) {
       for (const method of pin.methods)
         use(name, "dependencies.lock", { method });
   }
-  const deps = app?.dependencies;
-  if (Array.isArray(deps)) for (const name of deps) use(name, manifest);
-  else if (deps && typeof deps === "object")
-    for (const [name, meta] of Object.entries(deps)) use(name, manifest, meta);
+  for (const [name, reason] of Object.entries(app?.dependencies ?? {}))
+    use(name, manifest, {reason});
   // Cargo package names aren't necessarily account names. Only resolve
   // explicit Psibase package edges, never infer services from crate names.
   for (const [path, data] of files) {
@@ -174,27 +176,36 @@ export async function apiCatalog() {
 // Read the current build, never an installed lookalike from the SDK.
 export function builtAccounts(outputs) {
   const result = new Map();
+  const app = decode(outputs?.get("psibase.json"));
+  const rank = path => path.startsWith("server/") ? 2 : path.startsWith("interfaces/") ? 0 : 1;
   for (const [path, data] of outputs ?? []) {
     if (path.startsWith("source/")) continue;
-    if (
-      !/^schema\/[^/]+\.json$/.test(path) &&
-      !path.endsWith("/service.schema.json")
-    )
+    const stem = /^server\/([^/]+)\.schema\.json$/.exec(path)?.[1];
+    if (!stem && !/^schema\/[^/]+\.json$/.test(path) && !path.endsWith("/service.schema.json"))
       continue;
-    const schema = decode(data)?.schema;
+    const value = decode(data);
+    const schema = value?.schema ?? (stem ? value : null);
     const name = schema?.service;
     if (typeof name !== "string" || !accountPattern.test(name)) continue;
-    // Service exports duplicate the linked schema for downstream consumers.
-    // Prefer the project's local schema and its checked documentation.
+    if (stem && (!Array.isArray(schema.types?.types) || !schema.actions ||
+        typeof schema.actions !== "object" || Array.isArray(schema.actions))) continue;
+    if (stem && app?.code) {
+      const sub = record(app.code, "server/" + stem + ".wasm");
+      if (typeof sub !== "string" || name !== app.account + sub) continue;
+    }
+    // Prefer the actual deployment, even if an export was visited first.
+    if (result.has(name) && rank(result.get(name).path) >= rank(path)) continue;
     const exported = path.startsWith("interfaces/");
-    if (
-      result.has(name) &&
-      (exported || !result.get(name).path.startsWith("interfaces/"))
-    )
-      continue;
+    const sidecar = stem
+      ? outputs.get("schema/" + stem + ".docs.json") ??
+        outputs.get("schema/" + name.replace(/\+1$/, "-rpc") + ".docs.json") ??
+        outputs.get(path.replace(/\.schema\.json$/, ".docs.json"))
+      : outputs.get(exported
+        ? path.replace(/\.schema\.json$/, ".docs.json")
+        : path.replace(/\.json$/, ".docs.json"));
     const ui = decode(outputs.get("schema/" + name + ".ui-events.json"));
     const sdl =
-      name === decode(outputs.get("psibase.json"))?.account
+      name === app?.account
         ? text(outputs.get("schema/node.graphql"))
         : "";
     result.set(name, {
@@ -204,11 +215,7 @@ export function builtAccounts(outputs) {
       ui,
       sdl,
       bytes: data,
-      docs: outputs.get(
-        exported
-          ? path.replace(/\.schema\.json$/, ".docs.json")
-          : path.replace(/\.json$/, ".docs.json"),
-      ),
+      docs: sidecar,
     });
   }
   return [...result.values()];

@@ -1,3 +1,4 @@
+import { createMeter, combineMeasurements } from "./performance.mjs";
 import { buildThreads } from "./build-jobs.mjs";
 import { runChain } from "./chain.mjs";
 import { fingerprint } from "./files.mjs";
@@ -17,14 +18,14 @@ export const chainPaths = (files) =>
 export const previewPath = (files) =>
   [...files.keys()].find((p) => /^tests?\/(?:home|ui)\.json$/.test(p));
 export const hasTests = (files) =>
-  files.has("tests/pside.json") || !!chainPaths(files).length;
+  files.has("tests/suite.json") || !!chainPaths(files).length;
 
 function compile(files, options, signal, log) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const worker =
       globalThis.startPsiWorker?.() ??
-      new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+      new Worker(new URL("./test-bundle-worker.mjs", import.meta.url), { type: "module" });
     const end = (err, result) => {
       worker.terminate();
       clearTimeout(timeout);
@@ -51,7 +52,7 @@ function compile(files, options, signal, log) {
 
 // This function is serialized into a disposable frame. The host never
 // imports the test entry or gives it the workspace bridge, cookies or Home.
-async function boot(key, source, artifacts, filter, discover) {
+async function boot(createMeter, key, source, artifacts, filter, discover) {
   const reply = parent.postMessage.bind(parent);
   const fail = (error) =>
     reply({ key, error: String(error?.message || error).slice(0, 1600) }, "*");
@@ -68,11 +69,16 @@ async function boot(key, source, artifacts, filter, discover) {
     );
     globalThis.__psideFilter = filter || undefined;
     globalThis.__psideDiscover = discover;
+    const meter = createMeter();
+    globalThis.__psidePerf = Object.freeze({
+      action: meter.action, query: meter.query, files: meter.files,
+      snapshot: meter.snapshot,
+    });
     await import(source);
     const report = globalThis.__psideTests;
     if (!report || !Array.isArray(report.suites))
       throw Error("The test entry must finish with a __psideTests report.");
-    reply({ key, report }, "*");
+    reply({ key, report: { ...report, performance: meter.snapshot() } }, "*");
   } catch (e) {
     fail(e);
   }
@@ -121,7 +127,7 @@ export function executeBundle(bundle, { filter, discover = false, signal }) {
       discover,
     ];
     const js = data(
-      "(" + boot.toString() + ")(..." + JSON.stringify(args) + ");",
+      "(" + boot.toString() + ")(" + createMeter.toString() + ",..." + JSON.stringify(args) + ");",
     );
     const css = bundle.css
       ? '<link rel="stylesheet" href="data:text/css;base64,' +
@@ -243,9 +249,11 @@ export function testSession() {
       discover,
       cached: false,
     };
+    const ledger = createMeter();
+    let browser;
     const chains = chainPaths(files);
     const web = filter?.filter(([s]) => !chains.includes(s));
-    if (files.has("tests/pside.json") && (!web || web.length)) {
+    if (files.has("tests/suite.json") && (!web || web.length)) {
       const before = performance.now();
       if (cache?.hash !== hash || (!discover && cache.onlyDiscovery)) {
         log("Compiling browser tests…");
@@ -260,7 +268,7 @@ export function testSession() {
           bundle,
           onlyDiscovery:
             discover &&
-            !!JSON.parse(decode(files.get("tests/pside.json"))).artifacts
+            !!JSON.parse(decode(files.get("tests/suite.json"))).artifacts
               ?.length,
         };
         result.compileMs = performance.now() - before;
@@ -272,6 +280,7 @@ export function testSession() {
         signal,
       });
       Object.assign(result, normalize(report, web, discover));
+      browser = report.performance;
     }
     if (includeChain)
       for (const path of chains) {
@@ -291,6 +300,10 @@ export function testSession() {
         if (!report?.results?.length) throw Error("No checks in " + path);
         const ms = performance.now() - before;
         result.testsMs += ms;
+        for (const [i, step] of report.results.entries()) {
+          if (step.performance) ledger.add(path.slice(-75) + " · step " + (i + 1), step.performance);
+          else result.missingCounters = true;
+        }
         result.suites.push({
           name: path,
           ms,
@@ -308,6 +321,7 @@ export function testSession() {
       throw Error(
         "No matching tests. Discover the current tests and try again.",
       );
+    if (!discover) result.performance = combineMeasurements(browser, ledger.snapshot());
     result.wallMs = performance.now() - started;
     return summarize(result);
   };

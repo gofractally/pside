@@ -1,6 +1,8 @@
 # Working on Common Good
 
-Read `pside.json`, `psibase.json` and `pside.lock` before editing. The Cargo profile binds the service to `give` and its query account to `give+1`. Keep package names and dependency manifests fixed. Changing accounts or dependencies requires an SDK profile update.
+Treat `app.toml` as the only application description. The SDK generates `psibase.json` and site policy in the release. Keep the SDK lock with the project. Build offline with prepared inputs and no project commands.
+
+Read `app.toml` and `pside.lock` before editing. The Cargo profile binds the service to `give` and its query account to `give+1`. Keep package names and dependency manifests fixed. Check the SDK lock before changing layout. Review project dependencies against the target chain and update them through PsiDE or `psidk deps`.
 
 - Design for the Home iframe. Home shows the network, app icon, app name and signed-in Psibase account. Start with the task and its controls. Do not repeat these identities in a header, sidebar or badge. Keep recipients, linked external accounts and approval details visible where they matter.
 - Put authoritative rules in `services/give.rs`. Verify the sender, ownership, allowed transitions, token identity, integer quantities and payment effects on the service. Treat the browser, cached data and request parameters as untrusted.
@@ -11,3 +13,6 @@ Read `pside.json`, `psibase.json` and `pside.lock` before editing. The Cargo pro
 - Keep summaries, immutable stories, personal receipts and session metadata in separate prepared selections. Seek the owner's or donor's index before limiting a page. Retain the exclusive cursor and lookup by campaign ID. Test older records beyond the first 64.
 - Fold confirmed events into the selected rows. Skip unrelated changes and byte-identical answers. Keep story bodies out of event payloads and summary writes. Do not put encoded documents, JSON envelopes or Base64 media in action arguments or PQL results.
 - Preserve storage indices. Read the existing-deployments section of README.md before considering an upgrade with old data. An older installation needs a separate migration.
+
+- Verify the generated folder maps `server/give.wasm` to `""` and `server/give-query.wasm` to `"+1"`. Check each adjacent raw `.schema.json` and keep the plugin and node query schemas distinct. Rebuild the full release from its source snapshot.
+- Use `clientPlugin<Methods, Record<string, never>>()` without options. Check client methods against the actual installed API. A local SDK catalog entry does not establish that a service is installed.

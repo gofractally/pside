@@ -978,9 +978,9 @@ export function playground({ say }) {
 }
 const servicesOf = (build) =>
   tickets(build)
-    ? ["tickets", "tickets+1", "verify-tkt"]
+    ? ["tickets", "tickets+1", "tickets+255"]
     : [build.account, build.account + "+1"];
-const servicePath = (name) => "server/" + name + ".wasm";
+const servicePath = (name) => "server/" + name.replace(/\+1$/, "-query").replace(/\+255$/, "-validate") + ".wasm";
 
 function serviceFiles(build) {
   const { files } = build;

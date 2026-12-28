@@ -1,13 +1,13 @@
 // Public app data. Only same-origin proxy reads may use a browser session.
 // The selected network identifies the currently
 // listed version. The bytes themselves must reproduce that version locally.
+import { ReleaseBudget } from "./files.mjs";
 import { accountNumber, accountName } from "./sdk/account-codec.mjs";
 import { createPql } from "./sdk/live-host.mjs";
 
 const encode = new TextEncoder();
 const decode = new TextDecoder("utf-8", { fatal: true });
 const MiB = 1024 * 1024,
-  maxBytes = 64 * MiB,
   maxFiles = 4096;
 const isCid = (id) =>
   typeof id === "string" && /^baf(?:yb|kr)ei[a-z2-7]{51}[aeimquy4]$/.test(id);
@@ -269,7 +269,7 @@ export const networkContracts = (network) => {
 };
 
 // UnixFS v1 2025 exactly as in Ipfs/core. A raw chunk is at most 1 MiB.
-// At the verifier's 64 MiB limit a file has at most 64 of 1,024 links,
+// A 128 MiB SDK asset has at most 128 of 1,024 links,
 // so one parent level is sufficient. Sizes include each child's DAG blocks.
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 function base32(bytes) {
@@ -431,8 +431,8 @@ async function readTree(network, account, log, developer) {
   const cid = direct ? target : await listed(user);
   log("Read  " + (user ? "@" + user + " · " : "") + cid);
   const files = new Map();
-  let bytes = 0, sdkBytes = 0,
-    total = 0,
+  const budget = new ReleaseBudget();
+  let total = 0,
     entries = 0;
   async function walk(id, path, depth) {
     check(depth <= 16, "Folder depth exceeds the Files limit.");
@@ -482,13 +482,8 @@ async function readTree(network, account, log, developer) {
           check(sub.tsize === size, "Unexpected folder size at " + dest);
           children.push({ ...sub, name: text(stored) });
         } else {
-          if (dest.startsWith("site/sdk/")) sdkBytes += size;
-          else bytes += size;
-          check(sdkBytes <= 512 * MiB, "SDK assets exceed the 512 MiB package budget.");
-          check(
-            ++total <= maxFiles && bytes <= maxBytes,
-            "Verification supports up to 4,096 files and 64 MiB.",
-          );
+          budget.add(dest, size);
+          check(++total <= maxFiles, "Verification supports up to 4,096 files.");
           pending.push({ dest, stored, size, id: entry.handle });
         }
       }
@@ -526,6 +521,7 @@ async function readTree(network, account, log, developer) {
     return result;
   }
   await walk(cid, "", 0);
+  const totalBytes = budget.finish({snapshot:true});
   if (user) {
     const manifest = files.get("psibase.json");
     check(
@@ -543,7 +539,7 @@ async function readTree(network, account, log, developer) {
       "The App Store changed during this read. Retry verification.",
     );
   }
-  log("Checked  " + files.size + " files · " + (bytes + sdkBytes) + " bytes · " + cid);
+  log("Checked  " + files.size + " files · " + totalBytes + " bytes · " + cid);
   return {
     files: new Map([...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     cid,
@@ -556,7 +552,12 @@ export async function readDeveloper(network, account, revision, log = () => {}) 
   const user = String(account).replace(/^@/, "");
   check(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(user) && user.length <= 24, "Invalid App Store account.");
   const r = reader(network);
-  const current = await readTree(network, user, log, true);
+  // History is optional. Handle its failure immediately, even if the
+  // authenticated current release is still downloading.
+  const [current, events] = await Promise.all([
+    readTree(network, user, log, true),
+    r.history(user).catch(() => null),
+  ]);
   const latest = current.cid;
   const history = [], seen = new Set();
   function add(version, label, source) {
@@ -566,7 +567,8 @@ export async function readDeveloper(network, account, revision, log = () => {}) 
   }
   add(latest, "Current release", "appstore");
   try {
-    for (const row of await r.history(user)) {
+    check(Array.isArray(events), "Invalid release history.");
+    for (const row of events) {
       const stamp = Number(row.updated);
       if (Number.isSafeInteger(stamp) && stamp >= 0 && stamp < 1e11)
         add(row.folder_id, new Date(1000 * stamp).toISOString(), "appstore");

@@ -54,7 +54,7 @@ export async function createLab(
     throw Error("Missing client/client-plugin.wasm");
   const tickets = account === "tickets";
   const names = [account, account + "+1"];
-  if (tickets) names.push("verify-tkt");
+  if (tickets) names.push("tickets+255");
   if (
     (!tickets || services !== undefined) &&
     (!services ||
@@ -345,8 +345,8 @@ export async function createLab(
       localVerifiers: async (app) =>
         tickets &&
         app === account &&
-        lock.tickets.services.includes("verify-tkt")
-          ? ["verify-tkt"]
+        names.includes(account + "+255")
+          ? ["tickets+255"]
           : [],
     });
     let ask = 0;

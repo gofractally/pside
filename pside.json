@@ -1,9 +1,0 @@
-{
-  "name": "PsiDE",
-  "entry": "ui/desk.mts",
-  "selfHost": {
-    "format": 1,
-    "app": "pside"
-  },
-  "typescript": "strict"
-}

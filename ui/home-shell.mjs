@@ -175,6 +175,98 @@ function mark(id, label, icon, cls = "mark") {
   return image;
 }
 
+// A static preview has no signed-in account or Supervisor. Model that state
+// only for the two network assets, never exposing the editor's Common API.
+const previewCommon = `
+  export const account = Object.freeze({ ready: Promise.resolve(null) });
+  export const dock = Object.freeze({
+    ready: Promise.resolve(Object.freeze({ account: null, supervisor: false })),
+  });
+  export const onlyInHome = () => false;
+  export function quietField(field) { field.autocomplete = "off"; }
+  export function clientPlugin() { throw Error("No Supervisor in the static preview."); }
+`;
+const previewPreferences = `
+  document.documentElement.dataset.scheme =
+    matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+`;
+
+// Data URLs have no parent directory. Resolve literal import declarations
+// in unbundled modules from this build only. Never evaluate or fetch them.
+function previewPath(url, parent = "") {
+  const path = url.trim().split(/[?#]/, 1)[0];
+  if (parent && !/^(?:\.{1,2}\/|\/)/.test(path)) return;
+  const parts = path.startsWith("/") ? [] : parent.split("/").slice(0, -1);
+  for (const part of path.replace(/^\//, "").split("/")) {
+    if (part === ".") continue;
+    if (part === "..") {
+      if (!parts.pop()) return;
+    } else if (/^[\w-][\w.-]*$/.test(part)) parts.push(part);
+    else return;
+  }
+  return parts.join("/");
+}
+
+// Only the opaque preview frame may execute project code. Parse into an
+// inert document to preserve attributes, script order and HTML comments.
+// Never mount the resulting nodes in the host or fetch a referenced URL.
+export function previewPage(files, preview, b64) {
+  const policy =
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src data: 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">";
+  const encoder = new TextEncoder(), decoder = new TextDecoder();
+  const page = new DOMParser().parseFromString(decoder.decode(files.get("site/index.html")), "text/html");
+  const modules = new Map(), pending = new Set();
+  // Charge every reference, including repeats and nested module expansion.
+  let remaining = 64 * 1024 * 1024;
+  function charge(size) {
+    remaining -= size;
+    if (remaining < 0) throw Error("Preview assets exceed 64 MiB.");
+  }
+  function asset(name, module, script = true) {
+    if (!name || !(script ? /\.m?js$/i : /\.css$/i).test(name)) return;
+    if (module && modules.has(name)) {
+      const data = modules.get(name);
+      charge(data.length);
+      return data;
+    }
+    let data = name === "app.js" && preview ? preview : files.get("site/" + name);
+    if (!data && name === "common/preferences.js") data = encoder.encode(previewPreferences);
+    if (!data && module && name === "common/common-lib.js") data = encoder.encode(previewCommon);
+    if (!data) return;
+    charge(data.length);
+    if (module) {
+      if (pending.has(name) || pending.size >= 32)
+        throw Error("Bundle cyclic or deeply nested modules before preview.");
+      pending.add(name);
+      // Static side-effect imports, named/default imports and re-exports.
+      const specifier = /(^[ \t]*(?:import\s*|(?:import|export)\s*(?:[\w$]+\s*,\s*)?(?:\*\s*(?:as\s+[\w$]+)?|\{[^{};]*\}|[\w$]+)\s*from\s*))(["'])([./][^"'\\\s]*)\2/gm;
+      const before = data.length;
+      data = encoder.encode(decoder.decode(data).replace(specifier, (all, head, quote, path) => {
+        const url = asset(previewPath(path, name), true);
+        return url ? head + quote + url + quote : all;
+      }));
+      charge(Math.max(0, data.length - before));
+      pending.delete(name);
+    }
+    const url = "data:" + (script ? "text/javascript" : "text/css") + ";base64," + b64(data) +
+      (module ? "#" + name : "");
+    if (module) modules.set(name, url);
+    return url;
+  }
+  // Module preloads, installation metadata and tab icons have no target
+  // in an offline srcdoc. The outer frame already shows the app icon.
+  for (const tag of page.querySelectorAll("link[rel]"))
+    if (/\b(?:modulepreload|manifest|icon)\b/i.test(tag.rel)) tag.remove();
+  for (const tag of page.querySelectorAll("script[src], link[rel~=stylesheet i][href]")) {
+    const script = tag.localName === "script";
+    const attr = script ? "src" : "href";
+    const name = previewPath(tag.getAttribute(attr));
+    const url = asset(name, script && tag.type.toLowerCase() === "module", script);
+    if (url) tag.setAttribute(attr, url);
+  }
+  return policy + page.documentElement.outerHTML;
+}
+
 export function homeShell({
   frame,
   icon,

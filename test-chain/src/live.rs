@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 // Stage the compiled project as raw bytes outside the bounded script buffer.
 // Boot consumes a staged app/query pair or the complete Tickets trio once.
 // A new pair may never replace an existing service or local identity.
-const PROJECT: [&str; 3] = ["tickets", "tickets+1", "verify-tkt"];
+const PROJECT: [&str; 3] = ["tickets", "tickets+1", "tickets+255"];
 const MAX_MODULE: usize = 8 << 20;
 type Slots = [Vec<u8>; 3];
 thread_local! {
@@ -257,8 +257,13 @@ impl Session {
         app: Option<String>,
         services: Option<Vec<String>>,
     ) -> R<(Self, Value)> {
-        let (reference, mut manifest, state) = baseline()?;
+        let (reference, mut manifest, mut state) = baseline()?;
         let project = project_modules(app.as_deref(), services, &mut manifest)?;
+        if let Some((_, module)) = project.iter().find(|(name,_)| name == "tickets+255") {
+            let mut row = checker_row(&state)?;
+            row.codeHash = sha256(&psibase::code_not_compressed(module));
+            state.rows.insert((2,psio::to_key(&psibase::code_key(row.codeNum))), to_pssz(&row));
+        }
         if seed && app.is_some() {
             return Err("Sample events are available only in Tickets".into());
         }
@@ -392,15 +397,23 @@ impl Session {
         let head = status.head.as_ref().ok_or("Missing local head")?;
         let tapos = Tapos {
             expiration: psibase::TimePointSec::from_ticks(i64::from(fork.clock) + 2),
-            refBlockSuffix: u32::from_le_bytes(head.blockId[28..].try_into().unwrap()),
             flags: 0,
-            refBlockIndex: (head.header.blockNum & 127) as u8,
+            refBlockIndex: psibase::recent_block_slots(head.header.blockNum).0,
+            claimBudget: psibase::claim_gas::budget(
+                psibase::claim_gas::DEFAULT_PAIR,
+                &vec![100_000_000; evidence.len()],
+            )
+            .ok_or("Admission proofs exceed the test chain claim limit")?,
         };
         let mut claims = vec![];
         let mut proofs = vec![];
         for ev in evidence {
+            if ev.service != "tickets+255" || self.app.is_some() {
+                return Err("Unsupported evidence service".into());
+            }
+            let id = psibase::code_id(&checker_row(&fork)?.codeHash);
             claims.push(Claim {
-                service: Account::from_exact(&ev.service).map_err(err)?,
+                service: Account::new(u64::from_le_bytes(id)),
                 rawData: hex(&ev.claim).map_err(err)?,
             });
             proofs.push(hex(&ev.proof).map_err(err)?);
@@ -410,7 +423,7 @@ impl Session {
             claims,
             tapos,
         };
-        let (id, calls, packed_size) = transaction(&tx, &proofs)?;
+        let (id, calls, packed_size) = transaction(&fork, &tx, &proofs, head)?;
         self.vm.meter.take();
         let exec = self.vm.transact(&mut fork, &calls)?;
         let mut efficiency = self.vm.meter.take();

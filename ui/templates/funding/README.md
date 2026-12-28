@@ -4,7 +4,7 @@ A direct-to-organizer PSI crowdfunding application for Psibase. The release uses
 
 Design for the Home iframe. Home shows the app name, icon, network and signed-in account. Start with campaign controls. Show the organizer on the campaign, confirm the payer on the donation review and keep simulated account switching inside the local preview.
 
-Run Test UI in PsiDE for the scripted Home workflow in tests/home.json. Alice creates a campaign, Bob declines and then approves a payment in Wallet, Bob checks his receipt, and Alice closes the campaign. Keep tests/ui.json for the simulated preview. Run `node --test tests/*.test.mjs` for the preview model. Check service installation, the token issuer, precision and app registration on a test network before a real release. Site deployment alone does not install services. Public campaign content and donation records are visible to network readers.
+Run Test UI in PsiDE for the scripted Home workflow in tests/home.json. Alice creates a campaign, Bob declines and then approves a payment in Wallet, Bob checks his receipt, and Alice closes the campaign. Keep tests/ui.json for the simulated preview. Check service installation, the token issuer, precision and app registration on a test network before a real release. Site deployment alone does not install services. Public campaign content and donation records are visible to network readers.
 
 ## Queries and changes
 
@@ -46,3 +46,18 @@ campaigns. Verify ordering, amounts, closed status and transaction uniqueness
 before retiring the original rows. Upgrade the service, query service,
 plugin and frontend together. Older clients that read `campaigns.story`
 need the separate story query and the new event schema.
+
+## Deployment folder
+
+The generated `psibase.json` maps `server/give.wasm` to the app account and `server/give-query.wasm` to its `+1` query service. Each has an adjacent raw service schema. Check both services, the client plugin and the website after installation.
+
+## Repeat a release build
+
+In PsiDE, choose **Build** and verify the release ZIP. For a terminal build, run the following from the project root with the matching PsiSDK and a new output directory.
+
+```sh
+psidk build . --out ../release-build --profile release --clean
+psidk verify ../release-build --report json
+```
+
+`pside.lock` identifies the compiler profile by digest. Keep it with the project. If a lock differs, install the matching SDK or review an intentional migration before changing it. Inspect all files under `source/` before sharing a release. The source snapshot is public and must contain everything needed for a clean rebuild. Git history is optional.

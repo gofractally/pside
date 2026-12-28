@@ -1,14 +1,15 @@
+import { projectPlan } from "./app-plan.mjs";
+import { setServiceSource } from "./app-edit.mjs";
 // Keep presentation derived from the current snapshot. Every editable row
 // points back to one real file, even during an invalid manifest edit.
 import { linkedAccounts } from "./account-api.mjs";
 import { releasePath } from "./layout.mjs";
 import { extractSchemas } from "./schema.mjs";
-const decoder = new TextDecoder();
 
 export function projectInfo(files) {
-  let manifest;
+  let manifest, app, deployment;
   try {
-    manifest = JSON.parse(decoder.decode(files.get("pside.json")));
+    ({manifest, app, deployment} = projectPlan(files));
   } catch {}
   const parts = Array.isArray(manifest?.components)
     ? manifest.components.filter(
@@ -18,9 +19,24 @@ export function projectInfo(files) {
           typeof part.role === "string",
       )
     : [];
+  if (manifest && !Array.isArray(manifest.components)) {
+    function add(role, source, language) {
+      // Display the account selected by the deployment manifest. In
+      // particular, [index.1] is deployed at +2, after the +1 query.
+      const file = app.units.find(unit => unit.role === role)?.file;
+      const account = app.account + (deployment.code?.[file] ?? "");
+      const label = role === "validate" ? "verify" : role === "library" ? "types" : role;
+      if (files.has(source)) parts.push({role:label, source, language, account});
+    }
+    for (const unit of manifest.cppUnits ?? []) add(unit.role, unit.source, "cpp");
+    for (const unit of manifest.units ?? []) add(unit.role, unit.entry, "rust");
+    if (manifest.rust || manifest.cpp)
+      add("module", manifest.rust ?? manifest.cpp, manifest.rust ? "rust" : "cpp");
+    add("ui", manifest.entry, manifest.entry?.split(".").at(-1));
+  }
   const variants = parts.filter((part) => part.role === "service");
   const service = variants.find(
-    (part) => part.language === manifest.implementation,
+    (part) => part.language === app?.units.find(unit => unit.role === "service")?.language,
   );
   const switchable =
     variants.length === 2 &&
@@ -40,25 +56,21 @@ export function projectInfo(files) {
   };
 }
 
-// The selected service is part of the source snapshot. Leave the rest of
-// pside.json byte-identical, including its indentation and trailing newline.
+// The built ledger is selected by the ordinary service path. Switching
+// back to the default Rust crate removes the override in the editable copy.
 export function selectImplementation(files, language) {
-  const { parts, switchable } = projectInfo(files);
+  const { parts, switchable, service } = projectInfo(files);
   const part = parts.find(
     (p) => p.role === "service" && p.language === language,
   );
   if (!switchable || !part) throw Error("Missing service implementation.");
-  const raw = new TextDecoder("utf-8", { fatal: true }).decode(
-    files.get("pside.json"),
-  );
-  const pattern = /("implementation"\s*:\s*)"(?:rust|cpp)"/g;
-  const next = raw.replace(pattern, '$1"' + language + '"');
-  if (
-    raw.match(pattern)?.length !== 1 ||
-    JSON.parse(next).implementation !== language
-  )
-    throw Error("Set the service implementation in pside.json.");
-  files.set("pside.json", new TextEncoder().encode(next));
+  if (service.language !== language) {
+    const draft = new Map(files);
+    setServiceSource(draft, language === "rust" ? null : part.source);
+    if (projectInfo(draft).service?.source !== part.source)
+      throw Error("Set the service source in app.toml.");
+    files.set("app.toml", draft.get("app.toml"));
+  }
   return part.source;
 }
 
@@ -72,6 +84,7 @@ const roles = new Map([
   ["api", ["Client", "Client API"]],
   ["cli", ["Client", "CLI view"]],
   ["ui", ["User Interface", "Entry point"]],
+  ["worker", ["User Interface", "Web worker"]],
 ]);
 
 function category(path) {
@@ -109,7 +122,7 @@ function sourceName(path, part, role) {
   if (path.startsWith("libraries/")) return path.slice(10);
   const leaf = path.split("/").pop();
   if (part && role) {
-    if (["service", "module", "query", "verify"].includes(part.role))
+    if (["service", "module", "query", "verify"].includes(part.role) || part.role.startsWith("index."))
       return "@" + part.account;
     if (part.role !== "ui") return role;
   }
@@ -151,8 +164,11 @@ export function applicationGroups(
     const release =
       releasePath(path) ?? (path.startsWith("release/") ? path.slice(8) : null);
     if (release) copies.add(release);
+    if (/^(?:appstore\/|profile\.json$|terms-of-service\.md$)/.test(path)) copies.add(path);
     const part = parts.get(path);
-    const [group, role] = roles.get(part?.role) ?? [category(path)];
+    const [group, role] = part?.role.startsWith("index.")
+      ? ["Services", "Index " + part.role.slice(6)]
+      : roles.get(part?.role) ?? [category(path)];
     groups.get(group).push({
       path,
       name: sourceName(path, part, role),

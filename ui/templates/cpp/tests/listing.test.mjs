@@ -9,12 +9,9 @@ const listing = "appstore/";
 const screenshots = listing + "screenshots/";
 
 test("lock selects the SDK for this entry", () => {
-  const project = data("pside.json");
   const lock = data("pside.lock");
-  assert.equal(lock.format, 1);
-  assert.equal(lock.profile, project.rust ? "pside-rust" : project.cpp ? "pside-cpp" : "pside-web");
-  assert.equal(lock.algorithm, "sha256-file-list-v1");
-  assert.match(lock.sdk, /^[a-f0-9]{64}$/);
+  assert.equal(lock.profile, "pside-cpp");
+  assert.match(lock.handle, /^b[a-z2-7]+$/);
 });
 
 test("store text stays within budget", () => {

@@ -81,7 +81,7 @@ fn draw() {
                     rows.extend([
                         Line::from(" src/main.tsx           React interface"),
                         Line::from(" src/style.css          Colors and layout"),
-                        Line::from(" release/               Site policy and store listing"),
+                        Line::from(" appstore/              Listing and artwork"),
                         Line::from(" test/project.test.mjs  Starter checks"),
                     ]);
                 } else {
@@ -90,14 +90,13 @@ fn draw() {
                         Line::from(format!(" services/{stem}.{module}    Wasm module source")),
                         Line::from(format!(" ui/{ui}.tsx    React interface")),
                         Line::from(" ui/style.css           Colors and layout"),
-                        Line::from(" psibase.json           Site settings"),
                         Line::from(" appstore/              Listing and artwork"),
                         Line::from(" tests/ui.json          Browser checks"),
                     ]);
                 }
                 rows.extend([
-                    Line::from(" pside.json             Project settings"),
-                    Line::from(" pside.lock             SDK digest"),
+                    Line::from(" app.toml               Project and site settings"),
+                    Line::from(" pside.lock             SDK handle"),
                 ]);
             } else {
                 rows.extend([

@@ -1,9 +1,10 @@
+import { projectPlan } from "./app-plan.mjs";
 // An app folder may carry its entire build input tree under source/. Files
 // includes that tree in the folder CID and doesn't serve it as a page.
 // Only the local bundled toolchain runs. No project scripts, client plugins,
 // Vite configs, package managers or import-time user code are evaluated.
 import { sourceLayout, checkComponents } from "./layout.mjs";
-import { safePath, fingerprint } from "./files.mjs";
+import { safePath, fingerprint, ReleaseBudget } from "./files.mjs";
 import { checkSDK, profile } from "./provenance.mjs";
 import { localInput } from "./project.mjs";
 import { extractSchemas, schemaNames } from "./schema.mjs";
@@ -82,19 +83,16 @@ function pathOf(name) {
   );
   return name;
 }
-function copyTree(tree, copy = true) {
+function copyTree(tree, copy = true, snapshot = false) {
   check(tree instanceof Map, "Choose a folder of files.");
   check(tree.size <= 4096, "A verification folder exceeds 4,096 files.");
   const out = new Map(),
     aliases = new Map();
-  let bytes = 0, sdkBytes = 0;
+  const budget = new ReleaseBudget();
   for (const [path, data] of tree) {
     const parts = pathOf(path).split("/");
     check(data instanceof Uint8Array, "Expected file bytes at " + path);
-    if (path.startsWith("site/sdk/")) sdkBytes += data.length;
-    else bytes += data.length;
-    check(sdkBytes <= 512 * 1024 * 1024, "SDK assets exceed the 512 MiB package budget.");
-    check(bytes <= 64 * 1024 * 1024, "A verification folder exceeds 64 MiB.");
+    budget.add(path, data.length);
     let parent = "";
     for (const [index, part] of parts.entries()) {
       const file = index === parts.length - 1;
@@ -110,6 +108,7 @@ function copyTree(tree, copy = true) {
     }
     out.set(path, copy ? new Uint8Array(data) : data);
   }
+  budget.finish({snapshot});
   return out;
 }
 function reserved(path) {
@@ -129,7 +128,7 @@ function split(tree) {
 }
 export function extractSource(bundle) {
   // Avoid copying the complete compiler payload to return only source.
-  return copyTree(split(copyTree(bundle, false)).source);
+  return copyTree(split(copyTree(bundle, false, true)).source);
 }
 function sourcePath(path) {
   check(
@@ -149,7 +148,7 @@ export function withSource(source, release) {
     sourcePath(path);
     out.set(prefix + path, bytes);
   }
-  return copyTree(out, false);
+  return copyTree(out, false, true);
 }
 
 // JSON.parse accepts duplicate keys. Reject them even with different escape
@@ -179,7 +178,7 @@ function metadata(project, path) {
 }
 function recipe(project) {
   for (const path of project.keys()) sourcePath(path);
-  const m = metadata(project, "pside.json");
+  const m = projectPlan(project).manifest;
   for (const key of Object.keys(m))
     check(fields.has(key), "Unsupported build setting " + key);
   const input = (key) => {
@@ -241,7 +240,7 @@ function recipe(project) {
       check(
         pathOf(path).startsWith("server/") &&
           path.endsWith(".wasm") &&
-          (project.has("release/" + path) ||
+          (m.cargo || project.has("release/" + path) ||
             (Array.isArray(m.artifacts) &&
               m.artifacts.some((item) => item?.path === path))),
         "Missing service module " + path,
@@ -310,6 +309,60 @@ async function compile(project, manifest, log, previewCache, cache) {
   }
   return built;
 }
+// Filenames describe the project. Only psibase.json maps code to an account.
+// Require roles and identities to agree before emitting the deployment folder.
+export function serviceLayout(path, root) {
+  const stem = path.slice(7, -5);
+  const sub = stem === root ? "" : stem === root + "-query" ? "+1" :
+    stem === root + "-validate" ? "+255" : undefined;
+  check(sub !== undefined, "Unexpected server module " + path);
+  return { account: root + sub, sub, schema: "schema/" + root +
+    (sub === "+1" ? "-rpc" : sub === "+255" ? "-validate" : "") + ".json" };
+}
+
+export async function prepareDeployment(files, app) {
+  const mapping = {};
+  for (const [path, bytes] of files) {
+    if (!path.startsWith("server/") || !path.endsWith(".wasm") || path === "server/nodelocal.wasm") continue;
+    const {account,sub,schema} = serviceLayout(path, app.account);
+    const embedded = extractSchemas(bytes).get("service.schema.json");
+    check(embedded, "Missing service reflection for " + path);
+    const reflected = JSON.parse(UTF8.decode(embedded));
+    const raw = reflected.schema ?? reflected;
+    check(raw.service === account && raw.types && raw.actions, "Wrong service identity in " + path);
+    if (sub === "+1") check(raw.actions.serveSys, "Query service needs serveSys");
+    if (sub === "+255") check(raw.actions.verifySys, "Validator needs verifySys");
+    const companion = path.replace(/\.wasm$/, ".schema.json");
+    const data = new TextEncoder().encode(JSON.stringify(raw));
+    check(!files.has(companion) || equal(files.get(companion),data), "Conflicting output " + companion);
+    files.set(companion, data);
+    // The exported interface retains its embedded wrapper and documentation.
+    // Pair the deployable copy of the docs with the *raw* server schema.
+    const docs = schema.replace(/\.json$/, ".docs.json");
+    if (files.has(docs)) {
+      const doc = JSON.parse(UTF8.decode(files.get(docs)));
+      check(doc.service === account && doc.schemaSha256 === await sha(embedded),
+        "Documentation differs from " + path);
+      doc.schemaSha256 = await sha(data);
+      files.set(docs, new TextEncoder().encode(JSON.stringify(doc, null, 2) + "\n"));
+    }
+    if (files.has(schema)) {
+      check(equal(embedded,files.get(schema)), "Schema differs from " + path);
+      files.delete(schema);
+    }
+    mapping[path] = sub;
+  }
+  if (app.code !== undefined) {
+    check(app.code && typeof app.code === 'object' && !Array.isArray(app.code) &&
+      Object.keys(mapping).length === Object.keys(app.code).length &&
+      Object.entries(mapping).every(([name,sub])=>app.code[name]===sub),
+      "The declared code map must match the compiled services.");
+  }
+  // Keep the reader's canonical bytes after checking compiled output.
+  check(files.has("psibase.json") && !!app.code === !!Object.keys(mapping).length,
+    "The compiled services must match app.toml.");
+}
+
 async function emit(project, manifest, log, previewCache, cache) {
   if (manifest.selfHost !== undefined) {
     const { buildHosted } = await import("./self-host.mjs");
@@ -418,15 +471,14 @@ async function emit(project, manifest, log, previewCache, cache) {
       for (const [path, code] of generated.files) {
         const match = /^server\/(.+)\.wasm$/.exec(path);
         if (!match) continue;
-        const account = match[1];
+        const {account,schema:schemaPath} = serviceLayout(path, metadata(project, "release/psibase.json").account);
         const parts = manifest.components.filter(
           (p) =>
             p.account === account &&
             (["query", "verify", "types"].includes(p.role) ||
               (p.role === "service" && p.language === manifest.implementation)),
         );
-        const schemaPath =
-          "schema/" + account.replace(/\+1$/, "-rpc") + ".json";
+        
         await document(code, schemaPath, parts);
       }
     for (const a of manifest.artifacts ?? [])
@@ -454,14 +506,14 @@ async function emit(project, manifest, log, previewCache, cache) {
     const account = accountName((schema.schema ?? schema).service);
     if (path.startsWith("server/"))
       check(
-        path === "server/" + account + ".wasm",
+        serviceLayout(path, metadata(project,"release/psibase.json").account).account === account,
         "Wrong service identity in " + path,
       );
     const prefix = "interfaces/" + account + "/";
     add(prefix + "service.schema.json", embedded);
     const docs =
       result.files.get(
-        "schema/" + account.replace(/\+1$/, "-rpc") + ".docs.json",
+        "schema/" + account.replace(/\+1$/, "-rpc").replace(/\+255$/, "-validate") + ".docs.json",
       ) ??
       result.files.get(
         manifest.artifacts?.find((a) => a.path === path)?.schemas +
@@ -494,6 +546,7 @@ async function emit(project, manifest, log, previewCache, cache) {
       }),
     );
   }
+  if (generated) await prepareDeployment(result.files, metadata(project,"release/psibase.json"));
   result.files = copyTree(
     new Map([...result.files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     false,
@@ -591,11 +644,19 @@ function sidecars(files, rows) {
       continue;
     }
     for (const [name, expected] of embedded) {
-      const other = path.slice(0, path.lastIndexOf("/") + 1) + name;
+      const mapped = name === "service.schema.json" && path.startsWith("server/") && files.has(path.slice(0,-5)+".schema.json");
+      const other = mapped ? path.slice(0,-5)+".schema.json" : path.slice(0, path.lastIndexOf("/") + 1) + name;
       const row = index.get(other);
       if (!row || !files.has(other)) continue;
       row.embeddedIn = path;
-      if (!equal(expected, files.get(other))) {
+      let match = equal(expected,files.get(other));
+      if (mapped && !match) {
+        try {
+          const record = JSON.parse(UTF8.decode(expected));
+          match = JSON.stringify(record.schema ?? record) === JSON.stringify(JSON.parse(UTF8.decode(files.get(other))));
+        } catch { match = false; }
+      }
+      if (!match) {
         row.status = "changed";
         row.reason = "Schema differs from the custom section in " + path;
       }
@@ -648,7 +709,7 @@ async function run(source, release, log, compareEmbedded) {
   };
   let inputs, outputs;
   try {
-    const bundle = split(copyTree(release));
+    const bundle = split(copyTree(release, true, source == null));
     outputs = bundle.release;
     inputs = source == null ? bundle.source : copyTree(source);
     report.source = inputs.size ? await fingerprint(inputs) : null;
@@ -664,27 +725,28 @@ async function run(source, release, log, compareEmbedded) {
     }
     check(inputs.size, "No source snapshot in this app folder.");
     check(outputs.size, "No published files to compare.");
-    inputs = sourceLayout(inputs);
-    const manifest = recipe(inputs);
-    report.account = metadata(inputs, "release/psibase.json").account;
-    const key = "sdk/" + profile(inputs) + ".lock";
-    const sdkLock = await localInput(key);
-    const trusted = new Map([
-      ["pside.json", inputs.get("pside.json")],
-      ["pside.lock", sdkLock],
-    ]);
-    report.sdk = await checkSDK(trusted);
+    // Check the requested profile before interpreting the source tree.
+    // Only the installed SDK can choose a local file, never a lock URL.
     if (inputs.has("pside.lock")) {
       const required = metadata(inputs, "pside.lock");
-      const installed = metadata(trusted, "pside.lock");
+      const kind = /^pside-(web|cpp|rust|cargo|units|self)$/.exec(required.profile)?.[1];
+      check(kind, "Unsupported pside.lock profile.");
+      const installed = metadata(new Map([["pside.lock", await localInput("sdk/" + kind + ".lock")]]), "pside.lock");
       check(
-        ["format", "algorithm", "profile", "sdk"].every(
+        ["format", "profile", "sdk", "handle"].every(
           (k) => required[k] === installed[k],
         ),
         "The source requests another SDK. Install its exact version before verifying.",
       );
       report.locked = true;
     }
+    inputs = sourceLayout(inputs);
+    const manifest = recipe(inputs);
+    report.account = metadata(inputs, "release/psibase.json").account;
+    const trusted = new Map(inputs);
+    if (!report.locked)
+      trusted.set("pside.lock", await localInput("sdk/" + profile(inputs) + ".lock"));
+    report.sdk = await checkSDK(trusted);
     log(
       "SDK  " +
         report.sdk.slice(0, 12) +
@@ -698,6 +760,7 @@ async function run(source, release, log, compareEmbedded) {
       const expected = built.files.get(path),
         actual = outputs.get(path);
       const copied = inputs.has("release/" + path) &&
+        path !== "psibase.json" && path !== "site/_csp" && path !== "site/_spa" &&
         !(manifest.selfHost && path === "appstore/developer.json");
       const pinned = manifest.selfHost?.app === "pside" && path.startsWith("site/sdk/") &&
         !/^site\/sdk\/(?:test-chain\.wasm|debug-service\.wasm|(?:rust|web|cpp|cargo|self)\.lock)(?:\.br)?$/.test(path);

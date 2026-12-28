@@ -39,7 +39,7 @@ pub fn load(engine: &Engine) -> Result<Modules, String> {
         "terms",
         "db",
         "accounts",
-        "verify-tkt",
+        "tickets+255",
         "verify-r1"
     );
     insert(engine, &mut modules, &files, MANIFEST)?;

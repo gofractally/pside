@@ -434,8 +434,8 @@ export async function attachGitApp({
         status("Read " + n + " objects…"),
       );
       const copy = await checkout(next);
-      if (!copy.has("pside.json"))
-        throw Error("Choose a PsiDE project with a pside.json at its root.");
+      if (!copy.has("app.toml"))
+        throw Error("Choose a PsiDE project with app.toml at its root.");
       if (local.key !== current().key || local.revision !== current().revision)
         throw Error("Workspace changed. Try opening the branch again.");
       await open(name + " · " + branch, copy, { gitRepo: next });

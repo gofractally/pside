@@ -2,6 +2,18 @@
 
 Use this profile for a Rust action service, read-only query service, Home client plugin and React view. Start with the native configuration tool in an empty project. Choose an unused primary account of 2–12 lowercase ASCII letters and digits beginning with a letter. Avoid Rust keywords, system accounts and test identities. Below, replace `a` with that exact account, including in crate names. The query account is `a+1`.
 
+## Match the target chain
+
+Read `app.toml` and `pside.lock` before editing. The root `app.toml` is the single source description. Use a lowercase `account` and project-relative paths. Describe the UI with `[pages]` and `entry`, server and plugin roles with their own tables such as `[service]`, `[query]` and `[plugin]`, and links to other accounts with a short purpose string under `[dependencies]`. Leave the page policy and account identity to the owner. Never write a build command, guessed compiler flags or a second deployment manifest.
+
+The SDK checks the lock before interpreting the layout. Its `handle` identifies exact content. Optional `locations` are retrieval hints. Use the same installed SDK profile in PsiDE and psidk. Resolve mismatches by installing the requested SDK or deliberately migrating and retesting. Never rewrite a digest, path or handle to bypass a mismatch.
+
+For a multi-service project, follow the local Cargo dependency graph and the prepared SDK versions and features. Reuse service types via path dependencies. Keep each client library on the SDK's selected plugin runtime. Declare indexers such as `[index.1]` in the root manifest. Check typed service imports with the dependency tools against the intended providers. Preserve the reasons for client-only dependencies. Report an unavailable feature, library or provider mismatch instead of weakening checks.
+
+Use one explicit `<script type="module" src="/ui/approve.ts"></script>` in a secondary page such as `site/approve.html`. Check for its generated `site/approve.js`. Place browser worker sources under `ui/workers/`. Treat the signed-out preview as a UI check. Verify the built files, run the project's tests and check actual account and permission interactions separately.
+
+The build produces a Psibase app folder. Its `psibase.json` identifies the target account, site policy and deployed services. Set page policy in `[pages.policy]` when authorized. Let the SDK generate the deployment manifest and policy files. A browser module belongs under `site/`. Only a deployed service belongs in the generated `code` map. For a service project, check the primary mapping `server/a.wasm` → `""`, the query mapping `server/a-query.wasm` → `"+1"` and any validator mapping `server/a-validate.wasm` → `"+255"`, where `a` is the app account. Each server Wasm needs an adjacent raw `.schema.json` with the same stem. Keep human-readable docs and client PQL schemas separate from the raw service schemas. Check all artifacts by rebuilding from the release snapshot.
+
 ## Project inputs
 
 Keep the generated Cargo manifests, lock and profile paths intact. Check each Cargo.toml for its available dependencies. Hyphens in package names become underscores in Rust imports. Write these files yourself.
@@ -17,7 +29,7 @@ Keep the generated Cargo manifests, lock and profile paths intact. Check each Ca
 | `ui/main.tsx`, `ui/index.html` | React entry and matching root element. Use a module script with source `/ui/main.tsx`. |
 | `ui/queries/*.graphql` | At least one selection against the client schema. Use unique filename stems. |
 
-Modules can be inline or use a relative `#[path = "..."]` next to the crate root. Declare external services used by components in `pside.json` and include a short `reason` when using the dependencies add or update tool. PsiDE manages `psibase.json` and its security policy. Check SDK contracts with the dependencies tool. Keep generated schemas, Wasm, build scripts and compiled libraries out of source inputs.
+Modules can be inline or use a relative `#[path = "..."]` next to the crate root. Use the dependencies add or update tool with a short `reason` for each external account. PsiDE writes this purpose under `[dependencies]` in `app.toml`. A pinned interface in `dependencies.lock` supplies types. Home and the target service authorize calls. Check SDK contracts with the dependencies tool. Keep generated schemas, Wasm, build scripts and compiled libraries out of source inputs.
 
 ## Ledger, events and the two query roots
 
@@ -27,6 +39,8 @@ Modules can be inline or use a relative `#[path = "..."]` next to the crate root
 - The node root must be `a_core::query::Query`. Use `#[psio::graphql_object]` on its impl. One way to avoid a dependency cycle is to store a boxed read trait from core and implement it in the query service. Read the primary service's tables via `a::tables` and `Table::with_service(primary_account)`.
 - On the query service use `#[psibase::service(name = "a+1", query = "Query")]` with that root imported. Its `#[action]` named `serveSys` takes `request: HttpRequest`, `socket: Option<i32>`, `user: Option<AccountNumber>` and returns `Option<HttpReply>`. Check the sender is `psibase::services::http_server::SERVICE`. Route through `serve_pql(&request, &root)`, with optional `serve_site(&request, "site")` fallback. Honor the supplied user when filtering private reads.
 - The client projection lives in `a_client_api::live::Root`. Annotate its impl with `#[psio::graphql_object(name = "Query")]`. Both schemas must publish a GraphQL type named `Query`. The compiler extracts the two service wrappers, action and event schemas and both query roots. Inspect `schema/node.graphql` for plugin reads and `schema/schema.graphql` for UI selections.
+
+Use the pinned database APIs and the starting handles supplied by the host. Check that imported services and table layouts match the selected network. Keep an optional validator small, use the network limits for stack and memory, and test a real proof on a fresh chain. Address your own validator as `a+255`. Supervisor resolves its current code ID. Validate the claim against the stored code hash and the precise action data, user and validity window. Do not grant a validator key-checker flags or assume a local Wasm file’s digest is its stored code hash.
 
 ## Home plugin
 
@@ -56,7 +70,7 @@ Enforce payment terms in the service. Inspect `transact::Wrapper::call().getTran
 
 Design for the Home iframe. Home shows the network, app icon, app name and signed-in Psibase account. Begin with task content and controls. Omit duplicate branding and account badges. Keep identities needed for actions, such as payment recipients, and preserve all approval flows.
 
-Import `clientPlugin` from `@psibase/common-lib`. Parameterize it with a method map of `{args, result}` types and `Record<string, never>` for unused notifications. Call `plugin.call(method, args)` with named fields and decimal strings for JSON u64 values. A `page.graphql` file generates `pageQuery` in `./generated/page.pql`. Subscribe through `plugin.live(pageQuery.request(), onItem, onError)`, decode `pageQuery.read(item.answer)`, and handle refusals, definition changes and field errors. On `plugin.onSession` clear stale data and resubscribe. Dispose both listeners on unmount. Home handles sign-in via `account.switchTo`.
+Import `clientPlugin` from `@psibase/common-lib`. Call it without options. Parameterize it with a method map of `{args, result}` types and `Record<string, never>` for unused notifications. Call `plugin.call(method, args)` with named fields and decimal strings for JSON u64 values. A `page.graphql` file generates `pageQuery` in `./generated/page.pql`. Subscribe through `plugin.live(pageQuery.request(), onItem, onError)`, decode `pageQuery.read(item.answer)`, and handle refusals, definition changes and field errors. On `plugin.onSession` clear stale data and resubscribe. Dispose both listeners on unmount. Home handles sign-in via `account.switchTo`.
 
 Build, inspect generated schemas, typecheck and run the compiled app on the local chain. Test two identities, authorization failures, refresh after writes and cancellation. For payments verify independent before and after balances, including rollback. Report which checks actually ran.
 

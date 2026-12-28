@@ -55,11 +55,20 @@ export async function configureNative(a, title) {
     component("plugin","client/"+a+"_plugin.rs",[a,"home"]),
     component("ui","ui/main.tsx",[a,"home"])
   ];
-  project.set("pside.json",enc.encode(JSON.stringify({
-    name: typeof title==="string" && title.trim()?title.trim().slice(0,60):a,
-    cargo:nativeProfile,implementation:"rust",components,entry:"ui/main.tsx",
-    queries:"ui/queries",generated:"ui/generated",schema:"schema/schema.bin",sdl:"schema/schema.graphql"
-  },null,2)+"\n"));
+  const label = typeof title === "string" && title.trim() ? title.trim().slice(0,60) : a;
+  project.set("app.toml", enc.encode(`account = ${JSON.stringify(a)}
+name = ${JSON.stringify(label)}
+
+[service]
+
+[query]
+source = "query-service"
+
+[plugin]
+
+[pages]
+entry = "ui/main.tsx"
+`));
   project.set("pside.lock",await localInput("sdk/cargo.lock"));
   return {project,inputs:[a+"_package.rs",...components.map(c=>c.source),"ui/index.html","ui/queries/*.graphql"]};
 }

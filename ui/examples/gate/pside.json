@@ -1,5 +1,0 @@
-{
-  "name": "Fresh Gate",
-  "entry": "src/main.tsx",
-  "rust": "src/check.rs"
-}

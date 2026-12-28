@@ -1,3 +1,4 @@
+import { projectPlan } from "./app-plan.mjs";
 import { feedback } from "./efficiency.mjs";
 import { buildThreads } from "./build-jobs.mjs";
 // One disposable ledger per agent run. The controller is outside the iframe.
@@ -24,8 +25,8 @@ export function createAgentChain(progress = () => {}, spawn = worker) {
     if (ledger?.tree === tree) return ledger;
     dispose();
     const cargo =
-      tree.has("pside.json") &&
-      JSON.parse(decode(tree.get("pside.json"))).cargo;
+      tree.has("app.toml") &&
+      projectPlan(tree).manifest.cargo;
     if (!cargo) return null;
     const node = spawn();
     let built,
@@ -155,11 +156,11 @@ export function createAgentChain(progress = () => {}, spawn = worker) {
       const { account, files } = built;
       const names = [account, account + "+1"];
       if (account === "tickets") {
-        names.push("verify-tkt");
+        names.push("tickets+255");
         passes = createPassBroker();
       }
       const services = Object.fromEntries(
-        names.map((a) => [a, files.get("server/" + a + ".wasm")]),
+        names.map((a) => [a, files.get("server/" + a.replace(/\+1$/, "-query").replace(/\+255$/, "-validate") + ".wasm")]),
       );
       post({
         type: "boot",

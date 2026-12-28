@@ -4,21 +4,21 @@ Build and test Psibase apps in Home. This repository contains the [editor](ui), 
 
 ## Run this checkout’s tests
 
-In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and enter **gofractally/pside**. On Mac, choose **Clone with Git**. From the editor, open **Tests**, select this checkout under **Workspace** and choose **Run all**. Choose **Discover** to run an individual suite or case. PsiDE reads [the test manifest](tests/pside.json) and the tests from this checkout. No example bundle or deployment is required.
+In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and enter **gofractally/pside**. On Mac, choose **Clone with Git**. From the editor, open **Tests**, select this checkout under **Workspace** and choose **Run all**. Choose **Discover** to run an individual suite or case. PsiDE reads [the test manifest](tests/suite.json) and the tests from this checkout. No example bundle or deployment is required.
 
-This runs 23 checks for editor behavior, including change boundaries, API annotations, merge and rebase behavior. It requires no model provider.
+This runs checks for editor behavior, including change boundaries, API annotations, merge and rebase behavior. It requires no model provider.
 
 ### Tutorial suites
 
 [Headcount](ui/examples/headcount/tests), [Fresh Gate](ui/examples/gate/tests) and [One Seat](ui/examples/oneseat/tests) each include their own test manifest. In a PsiDE editor with nested project support, open **Tests** and select the tutorial under **Workspace**. Each tutorial also runs as a separate folder via **Open folder** from a local checkout. Fresh Gate compiles its Rust module locally.
 
-## Network packages
+## Building an app with multiple services
 
-For a project using the `network-v1` profile, **Build** checks the installed SDK against the repository's lock and compiles the declared service, query service, plugins, site and companion services. **Release ZIP** exports these files and the source snapshot. **Verify release** rebuilds the snapshot. To upgrade a package on the private development chain, open the same checkout in PsiDE for Mac. A hosted editor cannot authorize changes to independent system accounts.
+Open the folder containing `app.toml`. Choose **Build** to check the project lock, compile its services and client modules, and generate the deployment folder. The installed SDK supplies the compiler inputs and the unit drivers. The source tree cannot substitute a different compiler. If the project needs another SDK, use the version identified in `pside.lock`.
 
-To try the workflow, open [gofractally/tokens](https://github.com/gofractally/tokens). Select **Tests**, check for **Working files** and select **Run all**. A browser worker compiles the Rust ledger tests directly from the library sources. The scratch module is discarded after testing. **Discover** lists test names without invoking the Rust compiler. A full release build can take several minutes. Save the Rust SDK through **Offline** before disconnecting.
+Choose **Tests** and then **Run all** to run `tests/suite.json` from the working files. From the same folder, `psidk test .` runs the same project. A test can declare artifacts that it needs from the current build. Rebuild after editing the source if the requested artifact is out of date.
 
-The [network SDK profile](ui/network) keeps its pinned driver revisions separate from the editor’s own build recipe. Its compiler and library blobs come from the existing SDK. To check both SDK input lists and the offline manifest, run `node tools/network-sdk.mjs PATH_TO_PSIDE_KIT`. Add `--update` after changing the profile to refresh the offline hashes. Updating the profile requires reviewing the corresponding SDK and project locks together.
+The browser test chain uses the service fixture supplied by the matching SDK. Account selection is simulated. Validate live account authentication, installation and consensus behavior separately on a matching node.
 
 ## Measure data efficiency
 
@@ -39,14 +39,20 @@ Compare the same user actions on the same starting state. Check the first load s
 
 In Home, open PsiDE and choose **Open from GitHub**. Allow read access to **gofractally/pside**, select **main**, then choose **Open as new project** and **Build**. The App Store Developer tab shows the published snapshot. Check its tree against your checkout before comparing releases. Choose **Verify** in PsiDE to rebuild the published bundle from its included sources.
 
-For a terminal build, set `SDK` to the [matching PsiSDK directory](https://github.com/gofractally/psibase/blob/8874727ab8c0ba5925a73fbfea8ea48741cbd26e/packages/user/PsiDE/ide/SOURCE.md) outside the checkout. Run these commands from a new directory with Node.js 22.13 or later available.
+Run these commands from the checkout with the matching [PsiSDK](https://github.com/gofractally/psisdk) on your PATH. [app.toml](app.toml) names the build targets. Use the kit pinned by [pside.lock](pside.lock) and a fresh output directory outside your checkout.
 
 ```sh
-git clone https://github.com/gofractally/pside.git
-git -C pside rev-parse 'HEAD^{tree}'
-"$SDK/bin/clpsi" pside build pside --clean --sdk "$SDK" --out pside-release
-"$SDK/bin/clpsi" pside verify pside-release --sdk "$SDK" --report json
+psidk deps check .
+psidk test .
+psidk build . --release --out ../pside-release
+psidk verify ../pside-release --report json
 ```
+
+## Publishing through Home
+
+The editor checks the reviewed file digests and reads the role mapping from `psibase.json`. The primary service precedes +1 for queries, +2 through +254 for indexers and +255 for validation. Use SDK filenames with the account as the project stem. A query belongs to the publishing account and serves its site.
+
+Site publication requires the paired [Files](https://github.com/gofractally/ipfs) and [App Store](https://github.com/gofractally/appstore) release actions. Browser installation of on-chain code additionally requires Supervisor support for the exact owner-approved `installBundle` action sequence. The base psibase pin `becb3265e6` lacks that broker operation. A successful project build does not guarantee that a target network or host supports that workflow.
 
 The build includes the source files, release metadata and generated artifacts. The verification report covers the local bundle. Compare its bundle digest with the digest of the downloaded App Store version to check the deployment. A change to documentation also changes the bundle digest.
 
@@ -60,7 +66,7 @@ Try [App Store](https://github.com/gofractally/appstore) to follow a live query 
 
 Open a TypeScript file. **Ctrl+Space** offers completions. Point at a symbol or use **Ctrl+I** for its type and documentation. **F12** follows a definition, **Shift+F12** finds references and **F2** previews a rename. Review the edits before applying them. The shortcuts work with standard editing and Vim. The language service runs in a worker on this device.
 
-Build and Verify enforce `"typescript": "strict"` in this project's `pside.json`. The editor, compiler worker, Git and AI adapters, and release explorer have TypeScript sources. Shared runtime libraries use ES modules. Templates and examples are projects in their own right. Open them separately to check them against their own schemas. Editor builds use the pinned compiler without running scripts from the checkout.
+The project selects its TypeScript entry point in `app.toml`. The editor, compiler worker, Git and AI adapters, and release explorer have TypeScript sources. Shared runtime libraries use ES modules. Templates and examples are projects in their own right. Open them separately to check them against their own schemas. Editor builds use the pinned compiler without running scripts from the checkout.
 
 ### Typed inter-app calls
 
@@ -87,10 +93,10 @@ The type import generates no runtime code or permissions. A client plugin still 
 
 ### Agent tools
 
-Use `typecheck` for project diagnostics and `intellisense` for symbol queries. Positions accept one-based line and column or a zero-based UTF-16 offset. Rename returns proposed edits for review. On the command line, point `SDK` at a prepared installation and run these commands from this project.
+Use `typecheck` for project diagnostics and `intellisense` for symbol queries. Positions accept one-based line and column or a zero-based UTF-16 offset. Rename returns proposed edits for review. Run these commands from the project with the pinned SDK on your PATH.
 
 ```sh
-"$SDK/bin/clpsi" pside agent --sdk "$SDK" --project . --tool typecheck
-"$SDK/bin/clpsi" pside agent --sdk "$SDK" --project . --tool intellisense \
+psidk agent --project . --tool typecheck
+psidk agent --project . --tool intellisense \
   --query '{"kind":"diagnostics","path":"ui/desk.mts"}'
 ```

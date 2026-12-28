@@ -6,9 +6,9 @@ Choose **Build** to run the seating planner in PsiDE. With 21 guests at tables f
 
 - Edit the Rust calculation in `services/__MODULE__.rs`. This starter is a freestanding browser Wasm module. It runs locally without a deployed service. Use Rust 2021 with `#![no_std]`.
 - Edit `ui/__APP__.tsx` for the React page. It calls `wasm.tables(guests, seats)` through the built-in `pside:wasm` import. A change to the export name must be reflected here.
-- Update `ui/style.css` and `ui/index.html` for styling and the page title. Keep `ui/_csp` and the policy in `psibase.json` in sync. This module needs `'wasm-unsafe-eval'`.
-- In `pside.json`, `components` describes each source and its role in Application View. Keep these paths, the entry points and the generated artifact recipe together when renaming files. The build also writes `site/tables.wasm` for independent byte comparison.
-- Check the target account in `psibase.json`. Replace the sample artwork, listing and terms before publishing.
+- Update `ui/style.css` and `ui/index.html` for styling and the page title. Review any policy changes in `[pages.policy]` in `app.toml`. This module needs `'wasm-unsafe-eval'`.
+- Set the React entry in `[pages]` in `app.toml`. The `pside:wasm` import requests the local browser module. Keep its source under `services/`.
+- Check the target account in `app.toml`. Replace the sample artwork, listing and terms before publishing.
 
 ## Design for Home
 
@@ -27,20 +27,19 @@ Home shows the network, app icon, app name and signed-in Psibase account around 
 
 Use one resolution for all screenshots, either 750 × 1334 for mobile or 1280 × 800 for desktop. Keep SVGs drawing-only, with no script, text, external references or embedded images. Credit third-party artwork.
 
+This project publishes a website. Browser Wasm stays under `site/`. It does not install a chain service. Check that the staged `psibase.json` identifies the intended account, that the policy matches the website and that the release contains no service mappings.
+
 ## Repeat a release build
 
-Use **Release ZIP**, then **Verify** in PsiDE. Every release includes the full project under `source/`. Check for private data before sharing. Git history is optional. Keep the SDK lock with your source.
-
-To run the same build in a terminal, use Node 22.13+ and a matching clpsi. Set `PSIDE` to the absolute path of your trusted SDK. From this project directory, choose a new output directory.
+In PsiDE, choose **Build** and verify the release ZIP. For a terminal build, run the following from the project root with the matching PsiSDK and a new output directory.
 
 ```sh
-node --test tests/*.test.mjs
-clpsi pside build . --sdk "$PSIDE" --out ../__ACCOUNT__-release
-clpsi pside verify ../__ACCOUNT__-release --sdk "$PSIDE" --report json
+psidk build . --out ../release-build --profile release --clean
+psidk verify ../release-build --report json
 ```
+
+`pside.lock` identifies the compiler profile by digest. Keep it with the project. If a lock differs, install the matching SDK or review an intentional migration before changing it. Inspect all files under `source/` before sharing a release. The source snapshot is public and must contain everything needed for a clean rebuild. Git history is optional.
 
 ## Publish from Home
 
-Open PsiDE in Home, select **Deploy** and confirm the app account. The first time, Files suggests enough storage for about three similar releases. You can adjust the amount. PsiDE keeps earlier releases in your Files folder. To increase the allowance later, open **Files → Apps → PsiDE**.
-
-Check the folder, content ID, app name, summary and category on the App Store approval page. **Publish and list** activates the site and creates or updates its public listing in one transaction. The site includes the complete source snapshot. Remove secrets before publishing.
+Review the target account, listing, permissions, source and storage costs before approving a release. Use the deployment flow supported by that chain. Verify the resulting app folder and check it inside Home with the intended accounts. Building, verifying and opening a preview have no effect on the deployed app.

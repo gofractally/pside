@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { compilerJobs } from "./build-jobs.mjs";
 import { basename, join, resolve, sep } from "node:path";
 import { constants } from "node:fs";
 import {
@@ -12,9 +13,10 @@ import {
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { home, readTree, createTree, publish, serve } from "./host.mjs";
-import { safePath, byteCount, textFile, fingerprint } from "./files.mjs";
+import { safePath, byteCount, textFile, fingerprint, maxReleaseZip, sdkBytes, sdkAsset, sdkFileBytes, ReleaseBudget } from "./files.mjs";
 import { createProject, localInput } from "./project.mjs";
-import { checkPinned as checkSDK, toolchain, lockPath, record, recordText } from "./pinned.mjs";
+import {checkPinned as checkSDK,toolchain} from "./pinned.mjs";
+import { profile, record, recordText } from "./provenance.mjs";
 
 async function writeSame(file, bytes) {
   try {
@@ -74,12 +76,13 @@ async function candidate(path) {
   const meta = await lstat(root);
   if (meta.isFile()) {
     const { unpack } = await import("./archive.mjs");
-    return unpack(await checkedRead(root, maxBytes));
+    return unpack(await checkedRead(root, maxReleaseZip));
   }
   if (!meta.isDirectory())
     throw Error("Choose an app ZIP or folder without links.");
   const result = new Map();
-  let remaining = maxBytes, sdkBudget = 512 * 1024 * 1024,
+  const budget = new ReleaseBudget();
+  let remaining = maxBytes, sdkBudget = sdkBytes,
     count = 0;
   async function visit(folder, prefix) {
     for await (const entry of await opendir(folder)) {
@@ -92,8 +95,9 @@ async function candidate(path) {
       } else {
         if (!entry.isFile() || result.has(key) || result.size >= 4096)
           throw Error("Expected up to 4,096 distinct regular files.");
-        const sdk = key.startsWith("site/sdk/");
-        const bytes = await checkedRead(file, sdk ? sdkBudget : remaining);
+        const sdk = sdkAsset(key);
+        const bytes = await checkedRead(file, sdk ? Math.min(sdkBudget, sdkFileBytes) : remaining);
+        budget.add(key, bytes.length);
         if (sdk) sdkBudget -= bytes.length;
         else remaining -= bytes.length;
         result.set(key, bytes);
@@ -101,6 +105,7 @@ async function candidate(path) {
     }
   }
   await visit(root, "");
+  budget.finish({snapshot:true});
   return result;
 }
 function clean(text) {
@@ -138,6 +143,7 @@ async function verifyApp(path, opts) {
       files: [],
     };
   }
+  result.jobs = compilerJobs();
   if (opts.report === "json") {
     console.log(JSON.stringify(result));
   } else {
@@ -266,7 +272,7 @@ async function main() {
     if (!files.has("psibase.json"))
       throw Error("Choose the built release folder.");
     console.log("Release " + hash);
-    if (v.apply && files.has("source/pside.json")) {
+    if (v.apply && files.has("source/app.toml")) {
       const { verifyBundle } = await toolchain(files);
       const result = await verifyBundle(files, console.log);
       if (!result.ok || !result.locked)
@@ -289,12 +295,12 @@ async function main() {
     );
     return;
   }
-  if (!files.has("pside.json"))
-    throw Error("Open a project with pside.json in its root.");
+  if (!files.has("app.toml"))
+    throw Error("Open a project with app.toml in its root.");
   if (verb === "lock") {
     await writeSame(
       join(dir, "pside.lock"),
-      await localInput(lockPath(files)),
+      await localInput("sdk/" + profile(files) + ".lock"),
     );
     return console.log(
       "Pinned the bundled SDK. Commit pside.lock with the project.",
@@ -324,6 +330,8 @@ async function main() {
     clean: checkingRecord || !!v.clean,
     clearCache: !!v["clear-cache"],
   });
+  const {limit, peak, fallbacks} = compilerJobs();
+  console.log(`Compiler jobs  limit ${limit} · peak ${peak} · fallbacks ${fallbacks}`);
   const account = built.account,
     out = withSource(files, built.files);
   const hash = await fingerprint(out);

@@ -311,7 +311,7 @@ export function agentGit(source, original, readText) {
           );
         files = await checkout(next, target);
         if (
-          !files.has("pside.json") ||
+          !files.has("app.toml") ||
           files.size > 4096 ||
           byteCount(files) > 32 * 1024 * 1024
         )

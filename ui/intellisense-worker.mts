@@ -1,4 +1,3 @@
-import { languageSession } from "./typecheck.mjs";
 import type { LanguageSession, LanguageRequest, LanguageResult, SourceFiles } from "./typecheck.mjs";
 
 export interface EditorRequest {
@@ -20,6 +19,9 @@ let session: LanguageSession | undefined;
 async function answer({id, project, artifacts, edits, query}: EditorRequest): Promise<EditorReply> {
   if (project) {
     session = undefined;
+    // Leave startup synchronous so a first query cannot overtake the
+    // handler while the SDK's manifest reader is being loaded.
+    const { languageSession } = await import("./typecheck.mjs");
     session = await languageSession(project, artifacts);
   }
   if (!session) throw Error("Reopen the project to start TypeScript.");

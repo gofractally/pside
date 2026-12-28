@@ -1,6 +1,8 @@
+import { projectPlan } from "./app-plan.mjs";
 import { renderReport, type Efficiency } from "./efficiency.mjs";
 import { attachIntelliSense } from "./intellisense.mjs";
-import { buildThreads, setBuildThreads, threadLimit } from "./build-jobs.mjs";
+import { buildThreads, setBuildThreads } from "./build-jobs.mjs";
+import { browserThreads } from "./browser-threads.mjs";
 import { attachDebugger } from "./debug-panel.mjs";
 import { attachCapture } from "./ai-capture.mjs";
 import { attachAssistant } from "./ai-panel.mjs";
@@ -20,28 +22,27 @@ import {
   projectInfo,
   selectImplementation,
 } from "./app-view.mjs";
-import { homeShell } from "./home-shell.mjs";
+import { homeShell, previewPage } from "./home-shell.mjs";
 import { selfPreview } from "./self-preview.mjs";
 import { attachDeveloper } from "./developer-view.mjs";
 import { verification } from "./verify-panel.mjs";
 import { playground } from "./playground.mjs";
-import { upgradeExample, ticketsBuildNote } from "./example-upgrade.mjs";
+import { exampleSource } from "./example-source.mjs";
 import {
   prompt as promptText,
   inPreview,
   decodeChecks,
   parseReply,
 } from "./prompt.mjs";
-import { commit, checkout, bundle, normalizeRepo, workingTreeId } from "./git.mjs";
+import { commit, checkout, bundle, normalizeRepo, treeId, workingTreeId } from "./git.mjs";
 import { attachBranches } from "./git-panel.mjs";
 import { readRepo, writeRepo, sameRepo, storeError } from "./git-store.mjs";
 import { signingOptions, attachGitApp } from "./git-app.mjs";
 import { attachGitHubOpen } from "./github-open.mjs";
 import { attachGitHub } from "./github-panel.mjs";
 import { createProject, localInput } from "./project.mjs";
-import { attachTests } from "./test-panel.mjs";
 import { attachChainPanel } from "./chain-panel.mjs";
-import { lockPath, profile, record, recordText } from "./pinned.mjs";
+import { profile, record, recordText } from "./provenance.mjs";
 import { safePath, textFile, byteCount } from "./files.mjs";
 declare const JSZip: new () => {
   file(name: string, data:Uint8Array, options:{date:Date;createFolders:boolean;unixPermissions:number}):void;
@@ -57,11 +58,14 @@ interface Sync {signal: AbortSignal; revision: number; files: Tree; before?: Rem
 interface Opening {name:string; owner?:string|null; signal?:AbortSignal}
 interface Imported {gitRepo:Repo; link?:Remote}
 interface Stored {files?:Tree; repo?:Repo; version?:string}
-interface Build {checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
+interface Build {selfHost?:string;checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
 interface Dependency {name:string; methods?:string[]; sources?:string[]; reason?:string}
-interface Example {name:string; folder:string; files:string[]}
+interface Example {name:string; folder:string; files:string[]; source?: { repository:string; commit:string; fingerprint:string }}
 type FileItem = { path:string; name:string; role?:string; generated?:boolean; target?:boolean };
-type Controls = Record<"project" | "implementation" | "test-user" | "debug-source" | "debug-user" | "debug-kind" | "op-branch" | "dev-history" | "verify-mode" | "binding" | "build-threads" | "chain-source" | "chain-filter" | "ai-mode" | "ai-budget" | "starter-type" | "git-ref" | "git-base" | "git-access" | "git-shared" | "git-shared-branch" | "gh-permission" | "gh-pick" | "gh-compare" | "git-path" | "git-start" | "deploy-account", HTMLElementTagNameMap["select"]> &
+type Controls = Record<"tests" | "mobile-tests" | "test-close" | "test-stop" | "test-run", HTMLButtonElement> &
+  Record<"test-center", HTMLDialogElement> &
+  Record<"test-project" | "test-checks" | "test-summary", HTMLElement> &
+  Record<"project" | "implementation" | "test-user" | "debug-source" | "debug-user" | "debug-kind" | "op-branch" | "dev-history" | "verify-mode" | "binding" | "build-threads" | "chain-source" | "chain-filter" | "ai-mode" | "ai-budget" | "starter-type" | "git-ref" | "git-base" | "git-access" | "git-shared" | "git-shared-branch" | "gh-permission" | "gh-pick" | "gh-compare" | "git-path" | "git-start" | "deploy-account", HTMLElementTagNameMap["select"]> &
   Record<"new-project" | "lab" | "chain" | "open" | "save" | "build" | "deploy" | "mobile-chain" | "add" | "app-view" | "file-view" | "restore" | "debug-open" | "ai-open" | "vim" | "settings" | "rename" | "remove" | "clear" | "widen" | "ui-test" | "rerun" | "export" | "wallet" | "reset-lab" | "debug-close" | "debug-run" | "debug-over" | "debug-into" | "debug-out" | "debug-back" | "debug-stop" | "git" | "github-view" | "explore" | "verify" | "op-close" | "op-access" | "op-scan" | "op-bulk" | "op-more" | "op-next-branches" | "op-folder" | "op-stop" | "op-confirm" | "dev-close" | "dev-read" | "dev-verify" | "dev-fork" | "dev-original" | "fork-cancel" | "fork-create" | "verify-close" | "verify-run" | "verify-download" | "verify-open" | "close-settings" | "clean-build" | "clear-cache" | "chain-edit" | "chain-run" | "chain-download" | "ai-reset" | "ai-keep" | "ai-discard" | "ai-connect" | "ai-refresh" | "ai-folder" | "ai-check" | "ai-apply" | "ai-inspect" | "ai-ask" | "ai-copy" | "ai-back" | "ai-submit" | "ai-stop" | "try-sample" | "copy-prompt" | "use-reply" | "git-local" | "git-remote" | "git-new" | "git-publish" | "git-merge" | "git-rebase" | "git-compare" | "git-request" | "git-create" | "git-manage" | "git-available" | "git-send" | "git-copy" | "git-receive" | "commit-btn" | "pin" | "git-changes" | "bundle" | "receipt" | "gh-open-project" | "gh-forget" | "gh-connect" | "gh-discover" | "gh-more" | "gh-browse" | "gh-full-fetch" | "gh-full-open" | "gh-full-push" | "gh-fetch" | "gh-unlink" | "gh-mode" | "gh-refresh" | "gh-settings" | "gh-more-branches" | "gh-track" | "gh-use" | "gh-older" | "gh-copy" | "gh-import" | "gh-new-branch" | "gh-update" | "gh-open" | "gh-link" | "gh-push" | "git-more" | "git-op-cancel" | "git-op-ok" | "gh-cancel" | "gh-confirm" | "close" | "edit-listing" | "check-accounts" | "manage-accounts" | "new-account" | "switch-account" | "rebind" | "apply", HTMLElementTagNameMap["button"]> &
   Record<"saved" | "badge" | "read-only" | "state" | "debug-mode" | "debug-args-title" | "debug-depth" | "debug-frame-name" | "debug-count" | "branch" | "cursor" | "target" | "op-scope" | "op-count" | "chain-status" | "ai-project" | "ai-count" | "ai-bytes" | "ai-status" | "git-total" | "gh-vault-note" | "gh-count" | "gh-by" | "gh-remove-note", HTMLElementTagNameMap["span"]> &
   Record<"directory" | "debug-method" | "debug-line" | "op-filter" | "op-only" | "dev-account" | "dev-search" | "fork-account" | "verify-network" | "verify-account" | "verify-input" | "app-name" | "git-create-name" | "git-sign" | "author" | "message" | "gh-repo" | "gh-branch" | "gh-remember" | "gh-write" | "gh-publish-name" | "gh-search" | "gh-message" | "gh-delete" | "git-name" | "match", HTMLElementTagNameMap["input"]> &
@@ -331,7 +335,7 @@ function drawHistory() {
     !repo || !built || !built.sdk || built.tree !== repo?.tree;
   $("receipt").title = !repo || !built?.sdk ? "Commit and build with a locked SDK." :
     repo.tree !== built.tree ? "The complete Git tree must match the build inputs. Hidden files and executable modes can prevent a match." : "Download a detached build record.";
-  $("pin").hidden = files.has("pside.lock") || !files.has("pside.json");
+  $("pin").hidden = files.has("pside.lock") || !files.has("app.toml");
   $("commits").replaceChildren();
   for (const h of repo?.history || []) {
     const row = node("div", "", "commit-row");
@@ -445,7 +449,7 @@ $("github-view").onclick = () => {
 };
 $("pin").onclick = async () => {
   try {
-    const data = await localInput(lockPath(files));
+    const data = await localInput("sdk/" + profile(files) + ".lock");
     if (!files.has("pside.lock")) files.set("pside.lock", data);
     invalidate();
     tree();
@@ -515,7 +519,7 @@ $("receipt").onclick = async () => {
     );
     downloadBlob(
       new Blob([recordText(obj)], { type: "application/json" }),
-      built.account + ".pside.json",
+      built.account + ".build.json",
     );
   } catch (err) {
     gitStatus(messageOf(err));
@@ -555,6 +559,7 @@ function save() {
 }
 function schedule() {
   clearTimeout(saveJob);
+  $("saved").title = "";
   $("saved").textContent = "Editing";
   saveJob = setTimeout(save, 450);
 }
@@ -571,15 +576,6 @@ pane("code");
 function projectName() {
   return select.selectedOptions[0]?.textContent || "project";
 }
-// A hosted session can build and export network packages, but only a
-// full node can install services across independent system accounts.
-function isNetworkPackage() {
-  try {
-    return files.has("pside.json") && profile(files) === "network";
-  } catch {
-    return false; // An incomplete edit is diagnosed by the compiler.
-  }
-}
 function status(label: string, mode = "") {
   $("state").textContent = label;
   $("state").className = mode;
@@ -592,6 +588,10 @@ function box(title: string, info: string) {
   $("frame").replaceChildren(d);
 }
 function invalidate() {
+  stopTests();
+  testChecks.replaceChildren();
+  testStatus("Run all browser tests and local chain scenarios in this project.");
+  if (testCenter.open) testCenter.close();
   debugPanel.invalidate();
   stopCheck();
   $("ui-test").hidden = true;
@@ -611,7 +611,7 @@ function invalidate() {
   }
   status("Changed");
   for (const key of ["export", "rerun"] as const) $(key).disabled = true;
-  $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
+  $("deploy").disabled = !files.has("app.toml");
   $("stats").textContent = "Build to preview the current source.";
   if ($("frame").querySelector("iframe") || !$("sandbox-tools").hidden)
     box("Preview paused", "Build your changes with ⌘ or Ctrl + Enter.");
@@ -680,7 +680,7 @@ edit.oninput = () => {
   if (active && !edit.readOnly) {
     files.set(active, encode(edit.value));
     invalidate();
-    if (/(?:^|\/)(?:pside\.json|psibase\.json|Cargo\.toml)$/.test(active))
+    if (/(?:^|\/)(?:(?:app|Cargo)\.toml)$/.test(active))
       tree();
     if (!vimEditor) paint();
     intelligence.changed();
@@ -708,11 +708,11 @@ async function readSetting(name: string, key: string) {
 let vimEnabled = (await readSetting("pside.vim", "settings/editor-keys")) === "on";
 const threads = $("build-threads");
 const savedThreads = await readSetting("pside.buildThreads", "settings/build-threads");
-threads.options[0].textContent = "Auto (" + threadLimit("auto") + ")";
+threads.options[0].textContent = "Auto (" + browserThreads() + ")";
 threads.value = savedThreads && /^[1-4]$/.test(savedThreads) ? savedThreads : "auto";
-setBuildThreads(threads.value);
+setBuildThreads(browserThreads(threads.value));
 threads.onchange = () => {
-  setBuildThreads(threads.value);
+  setBuildThreads(browserThreads(threads.value));
   saveSetting("pside.buildThreads", "settings/build-threads", threads.value);
 };
 async function openEditor(toggle = false) {
@@ -1082,7 +1082,7 @@ function tree(reveal = false) {
   // The hosted offline panel can recommend a kit without reading project files.
   try {
     const kind = profile(files);
-    document.body.dataset.projectSdk = kind === "cargo" || kind === "network"
+    document.body.dataset.projectSdk = kind === "cargo"
       ? (info.service?.language === "cpp" ? "both" : "rust")
       : kind;
   } catch {
@@ -1234,7 +1234,7 @@ function cancel() {
   runner = undefined;
   pending = false;
   ++job;
-  $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
+  $("deploy").disabled = !files.has("app.toml");
   $("build").disabled = false;
 }
 let pendingPreviewCheck:(()=>void)|null, stopSelfPreview:(()=>void)|null;
@@ -1297,6 +1297,126 @@ $("ui-test").onclick = () => {
   } catch (e) {
     $("stats").textContent = messageOf(e);
     say(messageOf(e));
+  }
+};
+interface TestCase {
+  name: string;
+  error?: string;
+  state: "passed" | "failed" | "skipped";
+}
+interface TestReport {
+  suites: {name:string; chain?:boolean; checks:TestCase[]}[];
+  passed:number; failed:number; skipped:number; wallMs:number;
+}
+interface TestRuntime {
+  hasTests(files:Tree): boolean;
+  testSession(): (files:Tree, options:{
+    signal:AbortSignal; log:(line:string)=>void; artifacts?:Tree;
+  }) => Promise<TestReport>;
+}
+const testCenter = $("test-center"), testChecks = $("test-checks");
+let testJob: AbortController | undefined;
+const testStatus = (message:string, state = "") => {
+  $("test-summary").textContent = message;
+  $("test-summary").className = state;
+};
+function stopTests() {
+  if (!testJob) return;
+  testJob.abort();
+  testJob = undefined;
+  $("test-run").disabled = false;
+  $("test-stop").disabled = true;
+  testStatus("Stopped");
+}
+function testLocation(path:string, name:string, error:string, parent:HTMLElement) {
+  const match = /([\w./-]+\.[cm]?[jt]sx?):(\d+)(?::(\d+))?/.exec(error);
+  if (match && files.has(match[1])) path = match[1];
+  if (!files.has(path) || !textFile(path)) return;
+  const source = text(files.get(path));
+  // Prefer an explicit diagnostic. Bundled tests may only report a case name.
+  const offset = match && match[1] === path
+    ? source.split("\n").slice(0, Number(match[2]) - 1).reduce((n, s) => n + s.length + 1, 0)
+    : name ? source.indexOf(name) : -1;
+  const line = offset >= 0 ? ":" + source.slice(0, offset).split("\n").length : "";
+  const button = node("button", path + line, "plain");
+  button.dataset.path = path;
+  button.onclick = () => {
+    testCenter.close();
+    openFile(path, true, false, Math.max(offset, 0));
+    if (matchMedia("(pointer: fine)").matches) (vimEditor || edit).focus();
+  };
+  parent.append(button);
+}
+function showTests() {
+  $("test-project").textContent = projectName();
+  testCenter.showModal();
+}
+$("tests").onclick = $("mobile-tests").onclick = showTests;
+$("test-close").onclick = () => testCenter.close();
+testCenter.onclose = $("test-stop").onclick = stopTests;
+$("test-run").onclick = async () => {
+  if (testJob) return;
+  const job = testJob = new AbortController();
+  const {signal} = job;
+  const source = new Map(files), release = built;
+  const manifest = "tests/suite.json";
+  let entry = manifest;
+  $("test-run").disabled = true;
+  $("test-stop").disabled = false;
+  testChecks.replaceChildren();
+  testStatus("Loading tests…", "running");
+  try {
+    const module = "./test-runner.mjs";
+    const runtime: TestRuntime = await import(module);
+    signal.throwIfAborted();
+    if (!runtime.hasTests(source)) {
+      testStatus("No tests found. Add tests/suite.json or tests/chain.json to this project.");
+      return;
+    }
+    const artifacts: Tree = new Map();
+    if (source.has(manifest)) {
+      const suite = JSON.parse(text(source.get(manifest)));
+      if (typeof suite.entry === "string" && source.has(suite.entry)) entry = suite.entry;
+      // Match the worker's source tree before reusing any successful build.
+      // Pass only requested outputs. The test compiler builds missing ones.
+      if (release && suite.artifacts?.length && await treeId(source) === release.tree)
+        for (const path of suite.artifacts) {
+          const bytes = release.files.get(path);
+          if (bytes) artifacts.set(path, bytes);
+        }
+    }
+    signal.throwIfAborted();
+    const result = await runtime.testSession()(source, {
+      signal, artifacts, log: line => { if (!signal.aborted) testStatus(line, "running"); },
+    });
+    if (signal.aborted) return;
+    const {passed, failed, skipped, wallMs} = result;
+    testStatus(`${passed} passed · ${failed} failed · ${skipped} skipped · ${(wallMs / 1000).toFixed(2)} s`, failed ? "failed" : "passed");
+    for (const suite of result.suites) {
+      const group = node("details", "");
+      group.open = suite.checks.some(c => c.state === "failed");
+      group.append(node("summary", suite.name + " · " + suite.checks.length));
+      for (const check of suite.checks) {
+        const row = node("div", "", "test-case");
+        row.append(node("span", check.state, check.state), node("strong", check.name));
+        if (check.error) row.append(node("pre", check.error));
+        if (check.state === "failed")
+          testLocation(suite.chain ? suite.name : entry, check.name, check.error || "", row);
+        group.append(row);
+      }
+      testChecks.append(group);
+    }
+  } catch (error) {
+    if (signal.aborted) return;
+    testStatus("Tests could not run", "failed");
+    testChecks.append(node("pre", messageOf(error)));
+    testLocation(entry, "", messageOf(error), testChecks);
+  } finally {
+    if (testJob === job) {
+      testJob = undefined;
+      $("test-run").disabled = false;
+      $("test-stop").disabled = true;
+    }
   }
 };
 const primaryScript = "tests/chain.json";
@@ -1376,7 +1496,7 @@ $("copy-prompt").onclick = async () => {
 };
 async function labProject(input: string|null) {
   const recipe = examples.find((p) => p.folder === "oneseat");
-  const project = await fetchProject(recipe);
+  const project = await exampleSource(recipe);
   if (input) {
     const reply = parseReply(input);
     project.set("src/main.tsx", encode(reply.main));
@@ -1422,21 +1542,9 @@ for (const id of ["try-sample", "use-reply"])
       for (const key of ["try-sample", "use-reply"] as const) $(key).disabled = false;
     }
   };
-async function fetchProject(item: Example|undefined): Promise<Tree> {
-  if (!item) throw Error("Missing the project in the local examples catalog.");
-  return new Map(
-    await Promise.all(
-      item.files.map(async (name: string) => {
-        const r = await fetch("./examples/" + item.folder + "/" + name);
-        if (!r.ok) throw Error("Missing " + name);
-        return [name, new Uint8Array(await r.arrayBuffer())] as const;
-      }),
-    ),
-  );
-}
 function present(result: Build, test = false) {
   stopCheck();
-  const profile = files.has("pside.json") && JSON.parse(text(files.get("pside.json"))).cargo;
+  const profile = files.has("app.toml") && projectPlan(files).manifest.cargo;
   const native = profile === "service-v1" ||
     (profile === "funding-v1" && files.has("tests/home.json"));
   const home = native || result.account === "tickets";
@@ -1447,12 +1555,6 @@ function present(result: Build, test = false) {
     : "Open interactive testing";
   $("ui-test").disabled = false;
   $("stats").style.color = "";
-  if (isNetworkPackage()) {
-    $("ui-test").hidden = true;
-    $("stats").textContent = "Network package · use Tests for isolated checks.";
-    box("Network package built", "Export the release for an authorized package installer. The service and its companion accounts require a development chain.");
-    return;
-  }
   if (!home) renderReport("data-efficiency", result.checkedService?.efficiency);
   if (home) {
     if (test) return steps ? lab.test(steps) : lab.expand();
@@ -1462,7 +1564,7 @@ function present(result: Build, test = false) {
   const frame = node("iframe", "");
   frame.setAttribute("sandbox", "allow-scripts allow-forms");
   frame.title = "App preview";
-  const recipe = files.has("pside.json") && JSON.parse(text(files.get("pside.json"))).selfHost?.app;
+  const recipe = result.selfHost ?? (files.has("app.toml") && projectPlan(files).manifest.selfHost?.app);
   if (recipe) {
     const fail = (message: string) => { box("Preview unavailable", message); say("Preview  " + message); };
     $("ui-test").hidden = true;
@@ -1472,19 +1574,7 @@ function present(result: Build, test = false) {
     catch (error) { fail(messageOf(error)); }
     return;
   }
-  const code = b64(result.preview ?? result.files.get("site/app.js")!),
-    css = b64(result.files.get("site/app.css") || new Uint8Array());
-  const raw = text(result.files.get("site/index.html"));
-  const policy =
-    "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src data: 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">";
-  frame.srcdoc =
-    policy +
-    raw
-      .replace(
-        'src="./app.js"',
-        'src="data:text/javascript;base64,' + code + '"',
-      )
-      .replace('href="./app.css"', 'href="data:text/css;base64,' + css + '"');
+  frame.srcdoc = previewPage(result.files, result.preview, b64);
   if (test) frame.srcdoc += checkScript(frame);
   const icon = result.files.get("appstore/img/icon.svg");
   $("frame").replaceChildren(
@@ -1511,7 +1601,7 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
   const { service } = projectInfo(files);
   const variant = service ? " · " + language(service.source) + " service" : "";
   say("Build  " + projectName() + variant);
-  const native = files.has("core/Cargo.toml") || isNetworkPackage();
+  const native = files.has("core/Cargo.toml");
   box(
     native ? "Building " + projectName() + variant : "Building…",
     native
@@ -1556,7 +1646,7 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
       return say(data.line);
     }
     pending = false;
-    $("deploy").disabled = !files.has("pside.json") || isNetworkPackage();
+    $("deploy").disabled = !files.has("app.toml");
     $("build").disabled = false;
     if (at !== revision) {
       status("Changed");
@@ -1576,7 +1666,7 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
         " · " +
         r.hash.slice(0, 12),
     );
-    for (const key of ["export", "rerun"] as const) $(key).disabled = false;
+    for (const key of ["deploy", "export", "rerun"] as const) $(key).disabled = false;
     $("stats").textContent =
       "@" +
       r.account +
@@ -1586,9 +1676,8 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
       " files  ·  " +
       size(byteCount(r.files));
     if (r.account === "tickets")
-      ticketsBuildNote(files).then((note) => {
-        if (at === revision) say(note);
-      });
+      say("Home  Testing three locally built services and the rebuilt Tickets client · " +
+        (projectInfo(files).service?.language === "cpp" ? "C++" : "Rust") + " ledger.");
     present(r);
     if (show) pane("preview");
     ready?.();
@@ -1619,10 +1708,10 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   const item = examples.find((p) => p.folder === key);
   let data = sourceFiles || (!reset && state.files);
   const pristine = !data;
-  if (!data) data = await fetchProject(item);
+  if (!data) data = await exampleSource(item);
   const gitRepo = state.repo;
-  const added =
-    !gitRepo && !pristine && !sourceFiles ? await upgradeExample(item, data) : 0;
+  // Only a fresh open or an explicit Restore reads the SDK snapshot.
+  // Local files and Git history belong to the user, including across SDK upgrades.
   if (turn !== loading) return;
   checkOwner(key);
   cancel();
@@ -1640,8 +1729,11 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   $("restore").hidden = !item;
   document.title = projectName() + " · PsiDE";
   $("saved").textContent = pristine ? "Example" : "Local copy";
+  $("saved").title = pristine && item?.source ? item.source.repository + "/commit/" + item.source.commit : "";
   $("log").textContent = "";
   say("Opened  " + projectName() + " · " + files.size + " files");
+  if (pristine && item?.source)
+    say("Source  " + item.source.repository + " · " + item.source.commit + " · verified offline");
   status("Ready");
   const { entry } = projectInfo(files);
   active = files.has(entry) ? entry : files.keys().next().value;
@@ -1649,7 +1741,7 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   openFile(active);
   box("Ready", "Build to run a sandboxed preview.");
   const opened = revision;
-  if (!updatedRepo && (reset || added)) await save();
+  if (!updatedRepo && reset) await save();
   else savedRevision = revision;
   await refreshBranch();
   if (turn !== loading || key !== workspace) return;
@@ -1707,8 +1799,8 @@ $("directory").onchange = async (e) => {
         throw Error("Choose just the source project (up to 32 MB).");
       copy.set(safePath(path), new Uint8Array(await f.arrayBuffer()));
     }
-    if (!copy.has("pside.json"))
-      throw Error("Pick a folder containing pside.json.");
+    if (!copy.has("app.toml"))
+      throw Error("Pick a folder containing app.toml. Migrate older source with tools/convert.py.");
     await addWorkspace(folder, copy);
   } catch (err) {
     alert(messageOf(err));
@@ -1744,28 +1836,7 @@ function downloadBlob(blob: Blob, name: string) {
 $("save").onclick = () => download(files, projectName() + "-source");
 $("export").onclick = () =>
   built && download(built.files, built.account + "-" + built.hash.slice(0, 12));
-const openTests = attachTests({
-  stored,
-  downloadBlob,
-  current() {
-    if (!workspace) return null;
-    checkOwner(workspace);
-    return {name: projectName(), key: workspace, files: new Map(files), artifacts: built?.files};
-  },
-  source: (path: string) => openFile(path),
-  chain: (path: string) => showChain(path),
-  preview() {
-    if (built) $("ui-test").click();
-    else if (!pending) run(true, () => $("ui-test").click());
-  },
-});
 document.onkeydown = (e) => {
-  if (document.querySelector("#test-center[open]")) return;
-  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase()==="u" && !document.querySelector("dialog[open]")) {
-    e.preventDefault();
-    void openTests();
-    return;
-  }
   if ($("developer").open || $("dev-import").open || $("review").open || $("ai-dialog").open || $("repository").open) return;
   if (e.metaKey || e.ctrlKey) {
     if (e.key === "Enter") {

@@ -1,5 +1,6 @@
 // Native PSIDK service builds use the same WASI filesystem, tool binaries and
 // command lines in the worker and clpsi. No host headers, compiler or linker.
+import { buildThreads, compilerTask, isolatedJob } from "./build-jobs.mjs";
 import { MemFS } from "./sdk/cpp/fs.mjs";
 import { WASI, ExitError } from "./sdk/cpp/wasi.mjs";
 import { bytes } from "./sdk/input.mjs";
@@ -120,12 +121,16 @@ export async function compileCppService(
     "-std=c++23",
     "-fno-exceptions",
     "-fno-stack-protector",
-    ...(debug ? ["-O0", "-g", "-gdwarf-4"] : ["-O1"]),
+    ...(debug ? ["-O0", "-g", "-gdwarf-4"] : ["-Os", "-flto=full"]),
+    "-DPSIO_EXCEPTIONS_ENABLED=0",
+    "-DPSIO_HAVE_SIMDJSON=0",
     "-DPSIO_CODEC_ABORT_HANDLER=psibase_psio_codec_abort",
     "-DCOMPILING_WASM",
     "-DCOMPILING_SERVICE",
-    "-msimd128",
+    "-msign-ext",
+    "-mnontrapping-fptoint",
     "-mbulk-memory",
+    "-mwide-arithmetic",
     "-mthread-model",
     "single",
     "-Werror=date-time",
@@ -133,6 +138,7 @@ export async function compileCppService(
     // Native SDK headers take priority over third-party libraries. Bindings
     // also have a distinct generated/ prefix for comparing native wrappers.
     ...[
+      "/sdk/platform",
       "/sdk/include/wasm32-wasip1/c++/v1",
       "/sdk/clang",
       "/sdk/include/wasm32-wasip1",
@@ -147,8 +153,11 @@ export async function compileCppService(
   ];
   const ld = [
     "--stack-first",
+    "--threads=1",
+    "--lto-O2",
     "--entry=start",
     "--export=called",
+    "--export=psibase_alloc",
     "-z",
     "stack-size=65536",
     "--no-merge-data-segments",
@@ -159,6 +168,7 @@ export async function compileCppService(
     "-lpsibase",
     "-lpsibase-service-verbose-abort",
     "-lcrypto",
+    "-lz",
     "-lc++",
     "-lc++abi-replacements",
     "-lc-simple-malloc",
@@ -167,22 +177,18 @@ export async function compileCppService(
     "-o",
     "/tmp/service.wasm",
   ];
-  const compile = async () => {
-    const fs = new MemFS();
-    for (const path of ["/work", "/bindings", "/tmp"]) fs.mkdir(path);
-    for (const [path, data] of inputs) fs.writeFile("/" + path, data);
-    await mountSdk(fs, await loadSdk(lock, "service.pack"));
-    for (const entry of fs.entries.values())
-      if (entry.kind === "file") entry.mtime_ns = epoch;
-    log("Clang  " + source + " · C++23 PSIDK");
-    await run(fs, "clang++", clang, await loadSdk(lock, "clang.wasm"), log, debug);
-    log("wasm-ld  " + source);
-    await run(fs, "wasm-ld", ld, await loadSdk(lock, "wasm-ld.wasm"), log, debug);
-    const output = fs.readFile("/tmp/service.wasm");
-    if (!output?.length || !WebAssembly.validate(output))
-      throw Error("wasm-ld did not produce a valid service module");
-    return output;
-  };
+  const compile = () => compilerTask(async () => {
+    const job = {kind:"cpp", inputs, lock, source, clang, ld, debug};
+    if (!debug && globalThis.process?.versions?.node && buildThreads() > 1) {
+      const result = await isolatedJob(job);
+      if (result?.error) throw Error(result.error);
+      if (result) {
+        for (const line of result.messages) log(line);
+        return result.data;
+      }
+    }
+    return runCppService(job, log);
+  });
   if (debug || !cache) return compile();
   const key = new Map(inputs);
   key.set("psidk.json", pin);
@@ -192,4 +198,27 @@ export async function compileCppService(
     enc.encode(await fingerprint(key)),
     compile,
   );
+}
+
+// The parent owns the cache, while Clang and LLD share a private MemFS.
+export async function runCppService({inputs, lock, source, clang, ld, debug}, log) {
+  const fs = new MemFS();
+  for (const path of ["/work", "/bindings", "/tmp"]) fs.mkdir(path);
+  for (const [path, data] of inputs) fs.writeFile("/" + path, data);
+  await mountSdk(fs, await loadSdk(lock, "service.pack"));
+  for (const entry of fs.entries.values())
+    if (entry.kind === "file") entry.mtime_ns = epoch;
+  log("Clang  " + source + " · C++23 PSIDK");
+  await run(fs, "clang++", clang, await loadSdk(lock, "clang.wasm"), log, debug);
+  log("wasm-ld  " + source + (debug ? " · debug" : " · full LTO"));
+  await run(fs, "wasm-ld", ld, await loadSdk(lock, "wasm-ld.wasm"), log, debug);
+  const output = fs.readFile("/tmp/service.wasm");
+  if (!output?.length) throw Error("wasm-ld produced no service module.");
+  if (!WebAssembly.validate(output)) {
+    // Some browser engines lack the wide arithmetic operators supported
+    // by Psibase. Check these server modules with the pinned Binaryen.
+    const { validateService } = await import("./cargo-opt.mjs");
+    await validateService(output);
+  }
+  return output;
 }

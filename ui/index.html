@@ -26,7 +26,7 @@
         Prompt lab
       </button>
       <button
-        id="chain" hidden
+        id="chain"
         class="plain"
         title="Run local service tests with simulated accounts"
         aria-haspopup="dialog"
@@ -38,9 +38,6 @@
           <path d="M10 6.5h5a2.5 2.5 0 0 1 2.5 2.5v5M14 17.5H9A2.5 2.5 0 0 1 6.5 15v-5" />
         </svg>
         Test chain
-      </button>
-      <button id="open-tests" class="plain" title="Tests (⌘/Ctrl + Shift + U)" aria-haspopup="dialog" aria-controls="test-center">
-        <svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/></svg>Tests
       </button>
       <span class="quiet" id="saved"></span>
       <span class="spacer"></span>
@@ -55,6 +52,7 @@
           <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg
         >Source
       </button>
+      <button id="tests" class="plain" aria-controls="test-center" aria-haspopup="dialog">Tests</button>
       <button
         id="build"
         class="primary"
@@ -72,7 +70,8 @@
       <button data-pane="files">Files</button
       ><button data-pane="code">Editor</button
       ><button data-pane="preview">Preview</button
-      ><button id="mobile-tests" aria-haspopup="dialog" aria-controls="test-center">Tests</button><button hidden id="mobile-chain" aria-haspopup="dialog" aria-controls="chain-dialog">Test chain</button>
+      ><button id="mobile-tests" aria-controls="test-center" aria-haspopup="dialog">Tests</button
+      ><button id="mobile-chain" aria-haspopup="dialog" aria-controls="chain-dialog">Test chain</button>
     </nav>
     <main data-pane="code">
       <aside>
@@ -91,7 +90,7 @@
         <label id="service-picker" hidden>
           <span>Service</span>
           <select id="implementation" aria-label="Service implementation"
-            title="Choose the service to build. This updates pside.json.">
+            title="Choose the service to build. This changes the service source in app.toml.">
             <option value="rust">Rust</option>
             <option value="cpp">C++</option>
           </select>
@@ -405,33 +404,20 @@
       <button id="clean-build">Clean build</button>
       <button id="clear-cache">Clear cache and rebuild</button>
     </dialog>
-    <dialog id="test-center" aria-labelledby="tc-heading">
-      <div class="tc-title">
-        <h2 id="tc-heading">Tests</h2>
-        <span id="tc-mode"></span><span class="spacer"></span>
-        <button id="tc-close" class="icon" aria-label="Close tests">×</button>
+    <dialog id="test-center" aria-labelledby="test-title">
+      <div class="chain-head">
+        <h2 id="test-title">Tests</h2>
+        <span class="chain-local">Local only</span>
+        <span class="spacer"></span>
+        <button id="test-close" class="icon" aria-label="Close tests">×</button>
       </div>
-      <div class="tc-shell">
-        <aside id="tc-side" aria-label="Projects with tests"></aside>
-        <div class="tc-content">
-          <div class="tc-title">
-            <h3 id="tc-name"></h3><span class="spacer"></span>
-            <button id="tc-discover">Discover</button>
-            <button id="tc-run" class="primary">Run all</button>
-          </div>
-          <div id="tc-status" role="status" aria-live="polite"></div>
-          <div id="tc-summary"></div>
-          <div id="tc-tools">
-            <input id="tc-find" type="search" placeholder="Filter tests" aria-label="Filter tests" />
-            <select id="tc-state" aria-label="Filter by result"><option value="">All results</option><option value="failed">Failed</option><option value="passed">Passed</option><option value="skipped">Skipped</option></select>
-            <button id="tc-retry">Rerun failed</button>
-            <button id="tc-history">History</button>
-            <button id="tc-export">Export</button>
-          </div>
-          <div id="tc-list"></div>
-          <div id="tc-extra"></div>
-        </div>
+      <div class="chain-actions">
+        <div class="chain-scenario"><strong id="test-project"></strong></div>
+        <button id="test-run" class="primary" autofocus>Run all</button>
+        <button id="test-stop" disabled>Stop</button>
       </div>
+      <div class="chain-result-line"><span id="test-summary" role="status"></span></div>
+      <div id="test-checks"></div>
     </dialog>
     <dialog id="chain-dialog" aria-labelledby="chain-title">
       <div class="chain-head">
