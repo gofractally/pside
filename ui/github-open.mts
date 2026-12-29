@@ -1,4 +1,5 @@
 import { projectPlan, readToml } from "./app-plan.mjs";
+import { GitHubUnavailable } from "./github-vault.mjs";
 import type { Repository, Tree, History } from "./git.mjs";
 import type { Methods as GitHubMethods } from "@psibase/github";
 
@@ -18,6 +19,7 @@ interface Catalog extends RepositoryRead {
 }
 interface Vault {
   user(): string | undefined | null;
+  localUser?(): string | undefined | null;
   setup(repo: "*", write: false, signal: AbortSignal): Promise<Grant | null>;
   status(repo: "*", signal: AbortSignal): Promise<Grant | null>;
   catalog(lost: () => void): Catalog;
@@ -37,12 +39,13 @@ interface Picker {
   connection(): Vault | null | undefined;
   create(name: string, files: Tree, source: {gitRepo: Repository}, signal: AbortSignal): Promise<void>;
   folder(): void;
+  git(): void;
   report(message: string): void;
 }
 type Controls = {dialog: HTMLDialogElement; controls: HTMLFieldSetElement; branch: HTMLSelectElement} &
-  Record<"close" | "folder" | "confirm" | "more" | "access" | "stop" | "next-branches" | "scan" | "bulk", HTMLButtonElement> &
+  Record<"close" | "folder" | "git" | "confirm" | "more" | "access" | "stop" | "next-branches" | "scan" | "bulk", HTMLButtonElement> &
   Record<"only" | "filter", HTMLInputElement> &
-  Record<"catalog" | "scope" | "target" | "status" | "list" | "count" | "checkout", HTMLElement>;
+  Record<"title" | "lead" | "catalog" | "scope" | "target" | "status" | "list" | "count" | "checkout", HTMLElement>;
 
 // Repository discovery uses the same read-only GitHub grant as branch
 // history. No source file, project script or package is executed here.
@@ -189,7 +192,7 @@ export async function cloneApp(vault: RepositoryRead, selected: Selection, signa
   return { files, gitRepo, name: repo + " · " + branch, commits: data.commitCount, anchors: data.anchorCount };
 }
 
-export function attachGitHubOpen({ connection, create, folder, report }: Picker) {
+export function attachGitHubOpen({ connection, create, folder, git, report }: Picker) {
   function el<K extends keyof Controls>(name: K): Controls[K] {
     const control = document.getElementById("op-" + name);
     if (!control) throw Error("Missing GitHub control " + name);
@@ -212,6 +215,10 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
     el("status").textContent = text;
     el("status").classList.toggle("failure", error);
   };
+  function available(ready: boolean) {
+    el("title").textContent = ready ? "Open from GitHub" : "Open a project";
+    el("lead").hidden = el("confirm").hidden = !ready;
+  }
   function resetSelection() {
     selected = chosen = undefined;
     branchPage = 0;
@@ -240,6 +247,8 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
     el("filter").value = "";
     el("only").checked = false;
     el("access").hidden = el("catalog").hidden = true;
+    requestAccess = false;
+    available(false);
     status("");
   }
   function lost(previous: Catalog) {
@@ -336,17 +345,28 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
     const vault = connection();
     owner = vault?.user();
     el("scope").textContent = owner ? "@" + owner : "";
-    if (!owner || !vault) return status("Sign in to Home to browse your GitHub repositories.");
-    el("access").hidden = false;
+    available(false);
     requestAccess = false;
-    el("access").textContent = "Retry";
-    status(request ? "Approve read access in GitHub, then return here." : "Checking GitHub access…");
-    const grant = request ? await vault.setup("*", false, signal) : await vault.status("*", signal);
-    signal.throwIfAborted();
-    if (!grant?.ready || !grant.all) {
+    el("access").hidden = true;
+    if (!vault) return status(new GitHubUnavailable().message);
+    if (!owner) return status(vault.localUser?.()
+      ? "GitHub is offline. Open a local folder or use Git instead."
+      : "Sign in to Home to browse your GitHub repositories.");
+    el("access").textContent = "Retry GitHub";
+    status(request ? "Review read access in the GitHub app, then return here." : "Checking the GitHub app…");
+    let grant;
+    try {
+      grant = request ? await vault.setup("*", false, signal) : await vault.status("*", signal);
+      signal.throwIfAborted();
+      if (!grant || (grant.ready && !grant.all)) throw new GitHubUnavailable();
+    } finally {
+      if (dialog.open && task?.signal === signal) el("access").hidden = false;
+    }
+    available(true);
+    if (!grant.ready) {
       requestAccess = true;
       el("access").textContent = "Request read access";
-      return status("Allow PsiDE to list and read repositories available to your token. You can revoke access in GitHub.");
+      return status("Allow PsiDE to list and read your repositories. You can revoke access in the GitHub app.");
     }
     const active = vault.catalog(() => lost(active));
     catalog = active;
@@ -405,7 +425,8 @@ export function attachGitHubOpen({ connection, create, folder, report }: Picker)
   dialog.onclose = clear;
   dialog.oncancel = () => task?.abort();
   el("close").onclick = () => dialog.close();
-  el("folder").onclick = () => { dialog.close(); folder(); };
+  el("folder").onclick = () => { clear(); dialog.close(); folder(); };
+  el("git").onclick = () => { clear(); dialog.close(); git(); };
   el("stop").onclick = () => task?.abort();
   el("access").onclick = () => run(signal => start(signal, requestAccess));
   el("more").onclick = () => run(listPage);

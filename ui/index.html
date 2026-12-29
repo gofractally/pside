@@ -41,7 +41,7 @@
       </button>
       <span class="quiet" id="saved"></span>
       <span class="spacer"></span>
-      <button id="open" class="plain" aria-haspopup="dialog" aria-controls="op-dialog" title="Open from GitHub or a project folder">
+      <button id="open" class="plain" aria-haspopup="dialog" aria-controls="op-dialog" title="Open a local folder, Git, or GitHub">
         <svg viewBox="0 0 24 24">
           <path d="M3 19V5h7l2 3h9v3m-18 8 3-8h16l-3 8H3Z" /></svg
         >Open ▾
@@ -303,6 +303,7 @@
       <p id="op-status" role="status"></p>
       <div class="op-row op-actions">
         <button id="op-folder" class="plain">Choose local folder…</button>
+        <button id="op-git" class="plain">Open Git…</button>
         <button id="op-stop" hidden>Stop</button>
         <button id="op-confirm" class="primary" disabled>Open as new project</button>
       </div>
@@ -679,6 +680,14 @@
       </p>
       </section>
       <section id="github" hidden aria-label="GitHub repository">
+        <div id="gh-alternatives" hidden>
+          <p id="gh-availability" role="status"></p>
+          <div class="gh-buttons">
+            <button id="gh-folder">Choose local folder…</button>
+            <button id="gh-local">Open Git</button>
+            <button id="gh-retry" class="plain">Retry GitHub</button>
+          </div>
+        </div>
         <button id="gh-open-project" aria-haspopup="dialog" aria-controls="op-dialog">Open from GitHub…</button>
         <fieldset id="gh-controls">
           <div id="gh-connection">
@@ -686,16 +695,16 @@
             <label>Repository<input id="gh-repo" placeholder="owner/repository or GitHub URL" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="150" /></label>
             <label>Branch<input id="gh-branch" placeholder="Default" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" /></label>
           </div>
-          <label id="gh-temporary" hidden>Fine-grained token</label>
+          <label id="gh-temporary" hidden></label>
           <div id="gh-vault" hidden>
             <div class="gh-vault-row">
-              <label><input id="gh-remember" type="checkbox" checked /> Use GitHub for <strong id="gh-owner"></strong> on this device</label>
+              <span>GitHub access for <strong id="gh-owner"></strong></span>
               <button id="gh-forget" class="plain" hidden>Remove access</button>
             </div>
             <div class="gh-vault-row">
               <select id="gh-permission" aria-label="Repository access">
                 <option value="one">This repository</option>
-                <option value="all">All repositories the token can access</option>
+                <option value="all">All available repositories</option>
               </select>
               <label><input id="gh-write" type="checkbox" /> Allow pushes when connecting</label>
               <button id="gh-connect" disabled>Request access</button>
@@ -707,16 +716,7 @@
               <button id="gh-more" hidden>Load more</button>
             </div>
           </div>
-          <p id="gh-help">You can read public repositories without a token. For private repositories or pushes, sign in to Home and request access from the GitHub app.</p>
-          <details id="gh-access"><summary>Set up a GitHub token</summary>
-            <ol>
-              <li>Sign in to GitHub and <a id="gh-new-token" href="https://github.com/settings/personal-access-tokens/new?name=PsiDE&amp;expires_in=7&amp;contents=read" rel="noreferrer noopener" target="_blank">create a GitHub token ↗</a>.</li>
-              <li>Check the resource owner. Choose <strong>All repositories</strong> or select the repositories you want, such as <strong id="gh-target">your repository</strong>.</li>
-              <li>Under <strong>Contents</strong>, choose <strong>Read and write</strong> to push or <strong>Read-only</strong> to fetch. Review the 7-day expiry and generate the token.</li>
-              <li id="gh-last-step">Select <strong>Allow pushes</strong> if needed. Click <strong>Request access</strong>. In the GitHub app, choose <strong>Add token in Vault</strong> if needed. Paste only in Vault. Return to GitHub to review PsiDE’s access. Fetch and review the branch before pushing.</li>
-            </ol>
-            <p>If the link is blocked, open GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</p>
-          </details>
+          <p id="gh-help">Select a repository or choose all available repositories. Review access in the GitHub app.</p>
           <div class="gh-buttons">
             <button id="gh-browse" class="primary">Browse history</button>
             <button id="gh-full-fetch">Fetch full history</button>

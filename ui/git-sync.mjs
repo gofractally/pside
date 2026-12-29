@@ -153,7 +153,7 @@ export function fullSync({
       const input = await credentials(signal);
       guard(signal);
       if (!input.token && !input.credential?.write)
-        throw Error("Connect a fine-grained GitHub token with push access.");
+        throw Error("Request push access for this repository before pushing.");
       if (!input.repo) throw Error("Enter the destination repository.");
       const previous =
         project.tracking?.get(key(input.repo, branch))?.head || null;

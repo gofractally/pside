@@ -104,12 +104,12 @@ function client({ repo, token = "", credential, signal }, writing) {
       ? !token &&
           typeof credential.request === "function" &&
           (!writing || credential.write === true)
-      : typeof token === "string" &&
-          (!token
-            ? !writing
-            : standaloneGitHub() &&
-              /^github_pat_[A-Za-z0-9_]{1,256}$/.test(token)),
-    "Use a fine-grained GitHub token for this repository.",
+      : standaloneGitHub() &&
+          typeof token === "string" &&
+          (!token ? !writing : /^github_pat_[A-Za-z0-9_]{1,256}$/.test(token)),
+    standaloneGitHub()
+      ? "Use a fine-grained GitHub token for this repository."
+      : "Request access to this repository through the GitHub app.",
   );
   return async (
     path,

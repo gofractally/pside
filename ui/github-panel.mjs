@@ -3,6 +3,7 @@ import { fullSync, githubDestination } from "./git-sync.mjs";
 import { attachGitHubHistory } from "./github-view.mjs";
 import {
   githubVault,
+  GitHubUnavailable,
   repository as normalizeRepository,
 } from "./github-vault.mjs";
 // GitHub and local Git have separate histories. A link tracks the last
@@ -92,12 +93,10 @@ export function attachGitHub({
       spellcheck: false,
       maxLength: 300,
     });
-    gh("temporary").append(temporary);
+    gh("temporary").append("Fine-grained token", temporary);
     gh("temporary").hidden = false;
     gh("help").textContent =
       "Public reads can work without a token. This local editor clears your temporary token when you close Git.";
-    gh("last-step").textContent =
-      "Paste the temporary token above, then fetch and review the branch before pushing.";
   }
   let vault,
     vaultEpoch = 0;
@@ -118,48 +117,56 @@ export function attachGitHub({
     gh("pick").replaceChildren();
     grantedScope = undefined;
   }
+  function alternatives(message) {
+    ++vaultEpoch;
+    unwatch?.();
+    unwatch = undefined;
+    clearDiscovery();
+    gh("connect").disabled = true;
+    gh("controls").hidden = gh("open-project").hidden = true;
+    gh("alternatives").hidden = false;
+    gh("availability").textContent = message;
+  }
   async function syncVault() {
+    if (temporary || !dialog.open || el("github").hidden || gh("controls").hidden) return;
     const owner = vaultOwner(),
       repo = requestedScope(),
       tick = ++vaultEpoch;
     clearDiscovery();
     gh("vault").hidden = !owner;
     gh("forget").hidden = true;
-    gh("connect").disabled = !repo;
+    gh("connect").disabled = true;
     gh("connect").textContent = "Request access";
     gh("vault-note").textContent = "";
     if (!owner) return;
     gh("owner").textContent = "@" + owner;
-    gh("help").textContent =
-      "Request access in GitHub. Use Add token in Vault there if needed. Paste your token only in Vault.";
     if (!repo) return;
     try {
       const saved = await vault.status(repo);
       if (tick !== vaultEpoch || !dialog.open || owner !== vaultOwner()) return;
+      gh("connect").disabled = saved.ready && saved.write === gh("write").checked;
       gh("forget").hidden =
         !saved.ready &&
         !saved.previous &&
         !["expired", "exhausted", "changed"].includes(saved.state);
       if (saved.ready) {
         grantedScope = saved.all ? "*" : repo;
-        gh("discovery").hidden = !saved.all || !!link?.head || !gh("remember").checked;
-        gh("connect").textContent = "Request access again";
+        gh("discovery").hidden = !saved.all || !!link?.head;
+        gh("connect").textContent = gh("connect").disabled ? "Connected" : "Change access";
         gh("vault-note").textContent =
-          (saved.all ? "All repositories the token can access" : repo) +
-          " · " +
-          (saved.write ? "fetch and push" : "fetch only") +
-          (gh("remember").checked ? "" : " · using anonymous access");
+          (saved.all ? "All available repositories" : repo) +
+          " · " + (saved.write ? "fetch and push" : "fetch only");
       } else if (saved.previous) {
         gh("vault-note").textContent =
-          "Request access again to replace this repository’s old saved token.";
+          "Request access to reconnect this repository through the GitHub app.";
       } else if (["expired", "exhausted", "changed"].includes(saved.state)) {
         gh("vault-note").textContent =
           "Request access again to renew access to " + repo + ".";
       }
-    } catch {
-      if (tick === vaultEpoch)
-        gh("vault-note").textContent =
-          "Cannot check GitHub access. Turn off Use GitHub for anonymous reads.";
+    } catch (error) {
+      if (tick !== vaultEpoch || !dialog.open || el("github").hidden) return;
+      if (error instanceof GitHubUnavailable) alternatives(error.message);
+      else gh("vault-note").textContent = error.message;
     }
   }
   let unwatch;
@@ -171,7 +178,7 @@ export function attachGitHub({
         reset();
         status("The signed-in account changed. Reopen GitHub.");
       }
-    })
+    }, window, () => import("./sdk/deps/common-lib.js"), () => import("./live-query.mjs"))
       .then((api) => {
         vault = api;
         if (dialog.open) syncVault();
@@ -206,8 +213,7 @@ export function attachGitHub({
     gh("permission").value = "one";
     gh("repo").dispatchEvent(new Event("input"));
   };
-  gh("remember").onchange = syncVault;
-  gh("write").onchange = setupToken;
+  gh("write").onchange = syncVault;
   gh("connect").onclick = () =>
     run(async (signal) => {
       guard(signal);
@@ -217,7 +223,6 @@ export function attachGitHub({
       status("Review the request in GitHub, then return to PsiDE…");
       const saved = await vault.setup(repo, gh("write").checked, signal);
       guard(signal);
-      gh("remember").checked = true;
       await syncVault();
       guard(signal);
       status(
@@ -246,17 +251,19 @@ export function attachGitHub({
       await vault.forget(repo, signal);
       guard(signal);
       gh("write").checked = false;
-      setupToken();
       await syncVault();
       guard(signal);
       status("Removed PsiDE’s access on this device.");
     });
   async function credentials(signal) {
     const input = request(signal);
-    if (vaultOwner() && gh("remember").checked) {
+    if (!temporary) {
+      if (!vaultOwner()) throw new GitHubUnavailable();
       status("Checking repository access…");
       input.credential = await vault.connection(input.repo, signal);
       guard(signal);
+      if (!input.credential)
+        throw Error("Request access to this repository through the GitHub app.");
     }
     return input;
   }
@@ -283,29 +290,10 @@ export function attachGitHub({
       );
     return url ? url[1].replace(/\.git$/i, "") : input;
   }
-  function setupToken() {
-    const url = new URL(
-      "https://github.com/settings/personal-access-tokens/new?name=PsiDE&expires_in=7&contents=write",
-    );
-    const repo = repository();
-    if (!temporary && !gh("write").checked)
-      url.searchParams.set("contents", "read");
-    const ok = validRepo();
-    if (ok) {
-      url.searchParams.set("target_name", repo.split("/")[0]);
-      url.searchParams.set(
-        "name",
-        ("PsiDE - " + repo.split("/")[1]).slice(0, 40),
-      );
-    }
-    gh("target").textContent = ok ? repo : "your repository";
-    gh("new-token").href = url.href;
-  }
   function renderLink() {
     browser.clear();
     const dest = link || githubDestination(local?.repo);
     gh("repo").value = dest?.repo ?? "";
-    setupToken();
     gh("branch").value = dest?.branch ?? "";
     sync.render();
     void syncVault();
@@ -344,12 +332,11 @@ export function attachGitHub({
     if (temporary) temporary.value = "";
     busy(false);
     clearFetch();
-    gh("remember").checked = true;
+    ++vaultEpoch;
+    tab(false);
     gh("permission").value = "one";
     gh("write").checked = false;
     renderLink();
-    gh("access").open = false;
-    tab(false);
     status("");
   }
   dialog.addEventListener("close", reset);
@@ -398,6 +385,7 @@ export function attachGitHub({
       await operation(controller.signal);
     } catch (error) {
       if (task === controller) {
+        if (error instanceof GitHubUnavailable) return alternatives(error.message);
         const token = temporary?.value.trim() || "";
         const message = String(error?.message || "GitHub request failed.");
         status(
@@ -466,8 +454,29 @@ export function attachGitHub({
   });
   async function remoteTab(direct = false) {
     await run(async (signal) => {
-      if (!el("github").hidden) return;
+      if (!el("github").hidden && gh("alternatives").hidden) return;
       tab(true);
+      if (!temporary) {
+        // All GitHub entry points, including the footer and Push / fetch,
+        // must see an answer from @github before offering any grant actions.
+        if (!vault) throw new GitHubUnavailable();
+        if (!vaultOwner()) return alternatives(vault.localUser()
+          ? "GitHub is offline. Open a local folder or use Git instead."
+          : "Sign in to Home to use the GitHub app.");
+        alternatives("Checking the GitHub app…");
+        gh("retry").disabled = true;
+        try {
+          await vault.status("*", signal);
+          signal.throwIfAborted();
+        } catch (error) {
+          if (!signal.aborted) alternatives(error.message);
+          return;
+        } finally {
+          gh("retry").disabled = false;
+        }
+      }
+      gh("controls").hidden = gh("open-project").hidden = false;
+      gh("alternatives").hidden = true;
       const changed = () => {
         if (!dialog.open || el("github").hidden || !grantedScope) return;
         reset();
@@ -497,16 +506,22 @@ export function attachGitHub({
       if (direct && (link?.head || githubDestination(local.repo)))
         await browser.browse(signal);
     });
-    if (!link?.head && !task && dialog.open && !el("github").hidden)
+    if (!link?.head && !task && dialog.open && !el("github").hidden && !gh("controls").hidden)
       gh("repo").focus();
   }
   el("git-remote").onclick = () => remoteTab();
+  gh("retry").onclick = () => remoteTab();
+  gh("local").onclick = reset;
+  gh("folder").onclick = () => {
+    reset();
+    dialog.close();
+    el("directory").click();
+  };
   gh("browse").onclick = () => run(browser.browse);
   for (const input of [gh("repo"), gh("branch")])
     input.oninput = () => {
       browser.clear();
       if (input === gh("repo")) gh("write").checked = false;
-      setupToken();
       void syncVault();
       clearFetch();
       if (temporary) temporary.value = "";
@@ -802,7 +817,7 @@ export function attachGitHub({
       const input = await credentials(signal),
         message = gh("message").value.trim();
       if (!input.token && !input.credential?.write)
-        throw Error("Connect a fine-grained GitHub token with push access.");
+        throw Error("Request push access for this repository before pushing.");
       if (!message) throw Error("Enter a GitHub commit message.");
       if (input.repo !== link.repo || input.branch !== link.branch)
         throw Error("Destination changed. Fetch again.");

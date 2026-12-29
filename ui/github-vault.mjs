@@ -1,11 +1,16 @@
 // In Home, PsiDE holds a revocable @github app grant. The GitHub plugin
 // constructs and enforces operations. Only its own view can configure Vault.
 const unavailable =
-  "Open PsiDE in Home and sign in with your own account to use Vault.";
+  "Sign in to Home with your own account to use the GitHub app.";
+export class GitHubUnavailable extends Error {
+  constructor() {
+    super("The GitHub app is unavailable. Open a local folder or use Git instead.");
+  }
+}
 const changed =
   "The Home session changed. Check the active account and try again.";
 const reconnect =
-  "Check your credential and PsiDE permissions in the GitHub app.";
+  "Check PsiDE’s access in the GitHub app and try again.";
 const cancelled = () =>
   new DOMException("GitHub operation cancelled.", "AbortError");
 const id = () => crypto.randomUUID().replaceAll("-", "");
@@ -66,7 +71,7 @@ async function legacy(page, account, repo, remove) {
   });
 }
 
-function safeError(e) {
+function safeError(e, checking) {
   switch (e?.code ?? e?.kind) {
     case "locked":
     case "vault-locked":
@@ -77,13 +82,13 @@ function safeError(e) {
     case "declined":
       return Error("GitHub access declined.");
     case "unavailable":
-      return Error(unavailable);
+      return checking ? new GitHubUnavailable() : Error(unavailable);
     default:
-      return Error(reconnect);
+      return checking ? new GitHubUnavailable() : Error(reconnect);
   }
 }
 
-function waitFor(promise, signal, onCancel) {
+function waitFor(promise, signal, onCancel, checking = false) {
   return new Promise((resolve, reject) => {
     const stop = () => {
       reject(cancelled());
@@ -98,7 +103,7 @@ function waitFor(promise, signal, onCancel) {
       },
       (e) => {
         done();
-        reject(safeError(e));
+        reject(safeError(e, checking));
       },
     );
     if (signal.aborted) stop();
@@ -108,7 +113,8 @@ function waitFor(promise, signal, onCancel) {
 export async function githubVault(
   onChange = () => {},
   page = globalThis.window,
-  common = () => import("./sdk/deps/common-lib.js"),
+  common,
+  liveQuery,
 ) {
   if (
     !page ||
@@ -227,9 +233,26 @@ export async function githubVault(
         if (cmd.job && user() === account && plugin.state().session === serial)
           dispatch({ action: "cancel", job: cmd.job }).catch(() => {});
       };
+      // github_status is the provider’s non-prompting capability check.
+      // A missing grant is a valid answer. A missing plugin, a stale bridge
+      // or an unknown response must never turn into a request for access.
+      const checking = cmd.action === "status";
+      const limit = checking ? AbortSignal.timeout(10000) : null;
       let reply;
       try {
-        reply = await waitFor(dispatch(cmd), stop, cancel);
+        reply = await waitFor(
+          Promise.resolve().then(() => {
+            check();
+            if (stop.aborted) throw cancelled();
+            return dispatch(cmd);
+          }),
+          limit ? AbortSignal.any([stop, limit]) : stop,
+          cancel,
+          checking,
+        );
+      } catch (error) {
+        if (limit?.aborted && !stop.aborted) throw new GitHubUnavailable();
+        throw error;
       } finally {
         check();
       }
@@ -238,18 +261,28 @@ export async function githubVault(
         if (cmd.action === "release") return;
         if (cmd.action === "authorize" && /^[a-f0-9]{32}$/.test(reply))
           return reply;
-        return JSON.parse(reply);
+        const answer = JSON.parse(reply);
+        if (checking) state(answer, repo);
+        return answer;
       } catch {
+        if (checking) throw new GitHubUnavailable();
         throw Error(reconnect);
       }
     }
     return { account, repo, send, active, check };
   }
 
-  function state(answer) {
-    if (typeof answer?.ready !== "boolean") throw Error(reconnect);
-    if (!answer.ready) return { ready: false, state: answer.state };
+  function state(answer, repo) {
+    if (typeof answer?.ready !== "boolean" || answer.pending) throw Error(reconnect);
+    if (!answer.ready) {
+      if (!["missing", "changed", "expired", "exhausted"].includes(answer.state))
+        throw Error(reconnect);
+      return { ready: false, state: answer.state };
+    }
     if (
+      answer.state !== "ready" ||
+      (repo && answer.scope !== "*" && answer.scope !== repo) ||
+      typeof answer.grant !== "string" ||
       !/^[a-f0-9]{32}$/.test(answer.grant) ||
       typeof answer.write !== "boolean"
     )
@@ -268,11 +301,15 @@ export async function githubVault(
   }
   async function setup(input, write, signal) {
     const { account, repo, send, check, active } = bind(input, signal, true);
+    if (typeof dock?.open !== "function") throw new GitHubUnavailable();
+    // Recheck in the same bound session immediately before requesting.
+    const current = state(await send({ action: "status" }), repo);
+    if (current.ready && current.write === write && (repo !== "*" || current.all))
+      return current;
     const request = await send({ action: "authorize", write });
     if (
       typeof request !== "string" ||
-      !/^[a-f0-9]{32}$/.test(request) ||
-      !dock?.open
+      !/^[a-f0-9]{32}$/.test(request)
     )
       throw Error(reconnect);
     // Only the foreground app can ask Vault to configure its credential.
@@ -288,7 +325,7 @@ export async function githubVault(
       answer = await send({ action: "poll", id: request });
     } while (answer?.pending);
     if (answer?.state === "declined") throw Error("GitHub access declined.");
-    const info = state(answer);
+    const info = state(answer, repo);
     if (!info.ready || info.write !== write) throw Error(reconnect);
     await legacy(page, account, repo, true).catch(() => {});
     check();
@@ -323,7 +360,7 @@ export async function githubVault(
     const answer = await send({ action: "status" });
     const info = state(answer);
     if (!info.ready) {
-      if (answer.pending || !["missing", undefined].includes(answer.state))
+      if (answer.state !== "missing")
         throw Error(reconnect);
       return null;
     }
@@ -382,7 +419,7 @@ export async function githubVault(
       unavailable();
     };
     lifetime.addEventListener("abort", close, { once: true });
-    import("./live-query.mjs").then(({ query }) => {
+    liveQuery().then(({ query }) => {
       if (stopped) return;
       stop = plugin.live(query.request({ github: true }), item => {
         if (stopped) return;
@@ -461,7 +498,7 @@ export async function githubVault(
   return { user, localUser, status, setup, forget, connection, repositories, catalog, watchAccess };
 }
 
-// The local editor and public reader use GitHub REST. Translate their exact
+// The local standalone editor uses GitHub REST. Translate their exact
 // operations at the Home boundary. The receiving plugin independently
 // validates the typed data and constructs the only allowed routes.
 export function githubOperation(path, method, body) {
