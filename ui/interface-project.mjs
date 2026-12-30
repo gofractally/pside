@@ -1,7 +1,7 @@
 import { projectPlan } from "./app-plan.mjs";
 // Shared driver for the editor, clpsi and agent. Only explicit resolution
 // and target checks consult a catalog. The build consumes snapshot bytes.
-import { bytes } from "./sdk/input.mjs";
+import { packagePins, subtree, folderHandle, verifyPackages } from "./provider-packages.mjs";
 import { fingerprint, safePath } from "./files.mjs";
 import {
   accountName,
@@ -21,14 +21,11 @@ const contractPath = (a) => "deps/" + a + "/contract.json";
 const assert = (ok, msg) => {
   if (!ok) throw Error(msg);
 };
-let snapshot;
-export async function catalogSchemas() {
-  return (snapshot ??= bytes("interfaces.json")
-    .then(json)
-    .catch((error) => {
-      snapshot = undefined;
-      throw error;
-    }));
+export async function catalogSchemas(files = new Map()) {
+  const lock = readLock(files);
+  await verifyPackages(files, lock);
+  return Object.fromEntries(await Promise.all(Object.entries(lock.interfaces)
+    .map(async ([id, item]) => [id, await contract(files, id, item)])));
 }
 export function readLock(files) {
   const lock = files.has(lockPath)
@@ -64,6 +61,7 @@ export function readLock(files) {
       "Invalid interface requirement for @" + id,
     );
   }
+  packagePins(lock);
   return lock;
 }
 export function writeLock(files, lock) {
@@ -73,6 +71,7 @@ export function writeLock(files, lock) {
       format: 1,
       interfaces: sorted(lock.interfaces),
       libraries: sorted(lock.libraries),
+      ...(lock.packages && {packages: sorted(lock.packages)}),
     }),
   );
 }
@@ -98,14 +97,19 @@ function serviceSchema(value, account) {
   );
   return schema;
 }
-async function installed(network) {
-  if (network)
-    return (await import("./store-read.mjs")).networkContracts(network);
-  const catalog = await catalogSchemas();
+async function installed(network, files) {
+  if (network) return (await import("./store-read.mjs")).networkContracts(network);
+  assert(files, "Choose a provider export or network to pin an interface");
   return {
-    contract: async (id) => {
-      assert(Object.hasOwn(catalog, id), "No SDK contract for @" + id);
-      return pack(catalog[id]);
+    contract: async id => {
+      const value = files.get(contractPath(id));
+      assert(value, "Select a provider export or a network for @" + id);
+      return value;
+    },
+    querySchema: async id => {
+      const value = files.get("deps/" + id + "/query.bin");
+      assert(value, "No exported query schema for @" + id);
+      return value;
     },
   };
 }
@@ -125,6 +129,7 @@ export async function pinInterface(
 ) {
   accountName(account);
   const lock = readLock(files);
+  await verifyPackages(files, lock);
   const prev = Object.hasOwn(lock.interfaces, account)
     ? lock.interfaces[account]
     : null;
@@ -133,10 +138,11 @@ export async function pinInterface(
     prev ? "Already pinned. Use update." : "Add the interface first.",
   );
   const schema = serviceSchema(
-    from ?? json(await (await installed(network)).contract(account)),
+    from ?? json(await (await installed(network, files)).contract(account)),
     account,
   );
-  const raw = pack(schema);
+  const local = files.get(contractPath(account));
+  const raw = !from && !network && local ? local : pack(schema);
   const selected =
     typeof methods === "string"
       ? methods
@@ -169,8 +175,14 @@ export async function pinInterface(
   );
   const out = new Map(files);
   const path = contractPath(account);
-  assert(prev || !out.has(path), "Move the conflicting " + path + " first");
+  assert(prev || !local || (await sha256(local)) === record.sha256, "Move the conflicting " + path + " first");
   out.set(path, raw);
+  const mount = "deps/" + account;
+  const handle = await folderHandle(subtree(out, mount));
+  if (lock.packages?.[mount]?.handle !== handle) {
+    assert(subtree(out, mount).size === 1, "Update the complete provider export for @" + account);
+    (lock.packages ??= {})[mount] = {publisher: account, handle};
+  }
   lock.interfaces[account] = record;
   writeLock(out, lock);
   readLock(out);
@@ -194,7 +206,7 @@ export function callSites(files, account, manifest) {
       id +
       "::Wrapper::(?:call|push)\\(\\)|\\bto\\s*<\\s*(?:(?:User|System)Service::)?" +
       className +
-      "\\s*>\\s*\\(\\s*\\))\\s*\\.\\s*(\\w+)\\s*\\(",
+      "\\s*>\\s*\\(\\s*\\)(?:\\s*\\.\\s*view\\s*\\(\\s*\\))?)\\s*\\.\\s*(\\w+)\\s*\\(",
     "g",
   );
   const sites = [];
@@ -218,10 +230,10 @@ export function callSites(files, account, manifest) {
   return sites.sort((a, b) => compare(a.path, b.path) || a.line - b.line);
 }
 
-async function liveSelection(account, item, api) {
+async function liveSelection(files, account, item, api) {
   if (!item.liveQueries?.length) return;
-  const catalog = json(await bytes("live-interfaces.json"));
-  const known = catalog[account];
+  const data = files.get("deps/" + account + "/live.json");
+  const known = data && json(data);
   assert(known?.schema, "No reviewed live schema for @" + account);
   if (api?.plugin) {
     const actual = await sha256(await api.plugin(account));
@@ -275,6 +287,7 @@ function missingInterfaces(files, lock) {
 }
 export async function resolveInterfaces(files, { partial = false } = {}) {
   const lock = readLock(files);
+  const pins = await verifyPackages(files, lock);
   // The native starter can pin interfaces before the service or page
   // exists. Validate every binding and scan the available source in this
   // case. A complete build must always validate the entire project.
@@ -292,7 +305,7 @@ export async function resolveInterfaces(files, { partial = false } = {}) {
     imports = {};
   for (const [account, item] of Object.entries(sorted(lock.interfaces))) {
     await contract(files, account, item);
-    const bindings = generateBindings(files.get(contractPath(account)));
+    const bindings = generateBindings(files.get(contractPath(account)), { bindings: files.get("deps/" + account + "/bindings.json") });
     const sites = callSites(files, account, draft);
     for (const site of sites)
       assert(
@@ -311,9 +324,10 @@ export async function resolveInterfaces(files, { partial = false } = {}) {
       assert(!files.has(name), "Generated binding conflicts with " + name);
       generated.set(name, data);
     }
-    const live = await liveSelection(account, item);
+    const live = await liveSelection(files, account, item);
     imports[account] = {
       ...item,
+      handle: pins["deps/" + account].handle,
       bindings: await fingerprint(bindings),
       sites,
       ...(live ? { live } : {}),
@@ -324,6 +338,7 @@ export async function resolveInterfaces(files, { partial = false } = {}) {
 
 export async function checkDependencies(files, { network, target } = {}) {
   const lock = readLock(files);
+  await verifyPackages(files, lock);
   let api;
   const rows = [];
   for (const account of missingInterfaces(files, lock))
@@ -338,11 +353,11 @@ export async function checkDependencies(files, { network, target } = {}) {
     const schema = await contract(files, account, item);
     const sites = callSites(files, account);
     try {
-      api ??= target ?? (await installed(network));
+      api ??= target ?? (await installed(network,files));
       const other = serviceSchema(json(await api.contract(account)), account);
       const current = await sha256(pack(other));
       const checked = compareContracts(schema, other, item);
-      const live = await liveSelection(account, item, api);
+      const live = await liveSelection(files, account, item, api);
       for (const site of sites)
         if (!item.methods.includes(site.method))
           checked.issues.push({
@@ -404,7 +419,7 @@ export async function checkDependencies(files, { network, target } = {}) {
   }
   return {
     ok: rows.every((r) => r.status === "exact" || r.status === "compatible"),
-    target: network || "SDK snapshot",
+    target: network || (target ? "Selected target" : "Locked provider exports"),
     rows,
   };
 }
@@ -462,7 +477,9 @@ export async function dependencyTool(files, options = {}) {
       "There are still calls to @" + account,
     );
     delete lock.interfaces[account];
-    out.delete(contractPath(account));
+    const mount = "deps/" + account;
+    for (const path of subtree(out, mount).keys()) out.delete(mount + "/" + path);
+    if (lock.packages) delete lock.packages[mount];
     writeLock(out, lock);
     return { message: "Removed interface @" + account, files: out };
   }
@@ -474,10 +491,11 @@ export async function dependencyTool(files, options = {}) {
       : item
         ? await contract(files, account, item)
         : serviceSchema(
-            json(await (await installed(options.network)).contract(account)),
+            json(await (await installed(options.network, files)).contract(account)),
             account,
           );
-    const all = generateBindings(pack(schema));
+    await verifyPackages(files);
+    const all = generateBindings(pack(schema), {bindings: files.get("deps/" + account + "/bindings.json")});
     const names = [...all.keys()].filter(
       (p) => !language || p.startsWith(language + "/"),
     );

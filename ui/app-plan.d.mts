@@ -5,13 +5,12 @@ import type { CargoTable, Plan } from "./reader.mjs";
 export interface ProjectManifest {
   name: string;
   entry?: string;
-  cargo?: "tickets-v2" | "funding-v1" | "service-v1";
+  cargo?: "service-v1";
   implementation?: "rust" | "cpp";
   format?: "units-v1";
   typescript?: "strict";
   rust?: string;
   cpp?: string;
-  selfHost?: { app: "git" | "github" | "appstore" | "pside"; format: 1 };
 }
 
 export function projectPlan(files: ReadonlyMap<string, Uint8Array>): {

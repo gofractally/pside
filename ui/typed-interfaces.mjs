@@ -68,7 +68,7 @@ export function clientTypes(schema) {
 // Both the checker and language service receive exactly the same paths.
 export async function interfaceModules(project, artifacts, app) {
   const modules = new Map();
-  if (project.has("dependencies.lock")) {
+  if (project.has("dependencies.lock") || [...project.keys()].some(path => path.startsWith("deps/"))) {
     const {resolveInterfaces}=await import("./interface-project.mjs");
     for(const [path,data] of (await resolveInterfaces(project,{partial:true})).generated) {
       const match=/^deps\/([a-z0-9+-]+)\/typescript\/index\.d\.ts$/.exec(path);
@@ -77,10 +77,12 @@ export async function interfaceModules(project, artifacts, app) {
   }
   const plugins=new Map();
   for(const [path,bytes] of project) {
-    const match=/^deps\/([a-z][a-z0-9-]{0,17}(?:\+[0-9]+)?)\/client-api\.json$/.exec(path);
+    const match=/^deps\/([a-z][a-z0-9-]{0,23}(?:\+[0-9]+)?)\/client-api\.json$/.exec(path);
     if(!match)continue;
     if(bytes.length>1024*1024 || plugins.size>=128)throw Error("Client contract limit exceeded");
-    plugins.set(match[1],clientTypes(JSON.parse(dec.decode(bytes))));
+    const info = JSON.parse(dec.decode(bytes));
+    if (info?.account && info.account !== match[1]) throw Error("Mismatched plugin provider " + match[1]);
+    plugins.set(match[1],clientTypes(info));
   }
   if(app && artifacts?.has("schema/client-api.json")){
     const built=clientTypes(JSON.parse(dec.decode(artifacts.get("schema/client-api.json"))));

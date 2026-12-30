@@ -92,6 +92,7 @@ export async function compileCppService(
 ) {
   const inputs = new Map();
   const roots = new Set();
+  const generated = new Set();
   const addBinding = (name, data) => {
     const path = "bindings/generated/" + safePath(name);
     if (inputs.has(path)) throw Error("Duplicate generated header " + path);
@@ -99,13 +100,14 @@ export async function compileCppService(
   };
   for (const [name, data] of project) {
     const root = name.match(
-      /^(deps\/[^/]+\/cpp\/include|libraries\/[^/]+\/include)\//,
+      /^(deps\/[^/]+\/cpp\/include|(?:deps|libraries|inputs)\/[^/]+\/include)\//,
     )?.[1];
-    if (root) roots.add("/work/" + root);
+    const isGenerated = /^deps\/[^/]+\/cpp\/include$/.test(root);
+    if (root) (isGenerated ? generated : roots).add("/work/" + root);
     else if (!/^(services|shared)\/.*\.(cpp|hpp|hh|h|inc|tpp)$/.test(name))
       continue;
     inputs.set("work/" + safePath(name), data);
-    if (root?.startsWith("deps/"))
+    if (isGenerated)
       addBinding(name.slice(root.length + 1), data);
   }
   safePath(source);
@@ -145,6 +147,7 @@ export async function compileCppService(
       "/sdk/include",
       "/bindings",
       ...[...roots].sort(),
+      ...[...generated].sort(),
     ].flatMap((path) => ["-isystem", path]),
     "-c",
     "/work/" + source,

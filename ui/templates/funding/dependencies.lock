@@ -10,11 +10,53 @@
       ]
     },
     "transact": {
-      "sha256": "c35085e6ee7d83fd679c0aa114600167b65e1fe4f83f2f93b755e7e1987a9747",
+      "sha256": "6bd0db7c03f7c0dd5220d5905b573d00117c7cc2eb6150e7a5b6fcef6e67e387",
       "methods": [
         "getTransaction"
       ]
     }
   },
-  "libraries": {}
+  "libraries": {},
+  "packages": {
+    "deps/tokens": {
+      "publisher": "tokens",
+      "handle": "bafybeifcv76olbrzhk2vht4fj5ot6batlw7oqm6g4yydkaov6aezknc6ya",
+      "revision": "401e79922857133051b60d50185b1a0b97a85da0",
+      "locations": [
+        "https://github.com/gofractally/tokens/tree/401e79922857133051b60d50185b1a0b97a85da0/deps/tokens"
+      ]
+    },
+    "deps/transact": {
+      "publisher": "transact",
+      "handle": "bafybeigk5pry5jyakhb4twj2hnz35dflgsmreoeqrk5xk23bpcaxcy4qoe",
+      "revision": "cd70bc1b53f18698d7d786fffcf5058c7f6a9f29",
+      "locations": [
+        "https://github.com/gofractally/psinet/tree/cd70bc1b53f18698d7d786fffcf5058c7f6a9f29/deps/transact"
+      ]
+    },
+    "inputs/simulator": {
+      "publisher": "pside",
+      "handle": "bafybeiee4q33chzm5pg4b6algkwuu5pcc6jfgaxrsgjd7dzeukngy3dqra",
+      "revision": "5ce10cb081c4a3a43d96cb7d2e5fccd67d4070c5",
+      "locations": [
+        "https://github.com/gofractally/pside/tree/5ce10cb081c4a3a43d96cb7d2e5fccd67d4070c5/inputs/simulator"
+      ]
+    },
+    "libraries/tokens-client-api": {
+      "publisher": "tokens",
+      "handle": "bafybeih7btptpruhwbbif3usfbntg7c6sc5z7wzp2u3u25r2ymlfyxcnju",
+      "revision": "401e79922857133051b60d50185b1a0b97a85da0",
+      "locations": [
+        "https://github.com/gofractally/tokens/tree/401e79922857133051b60d50185b1a0b97a85da0/libraries/tokens-client-api"
+      ]
+    },
+    "libraries/tokens-service": {
+      "publisher": "tokens",
+      "handle": "bafybeidatzxbxshnhj7stghrqq7v34z2abj4umeyhbykzjazv3hpi6ndpu",
+      "revision": "401e79922857133051b60d50185b1a0b97a85da0",
+      "locations": [
+        "https://github.com/gofractally/tokens/tree/401e79922857133051b60d50185b1a0b97a85da0/libraries/tokens-service"
+      ]
+    }
+  }
 }

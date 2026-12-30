@@ -2,6 +2,7 @@
 // snapshotted, never resolved through an ambient package manager or host path.
 import { fingerprint, safePath } from "./files.mjs";
 import { json, pack, accountName } from "./interface-compat.mjs";
+import { folderHandle, verifyPackages } from "./provider-packages.mjs";
 import { readLock, writeLock } from "./interface-project.mjs";
 
 function check(ok, message) {
@@ -44,7 +45,7 @@ export function groupLibraries(files) {
     check(nameOK(id) && parts.length, "Use libraries/<name>/...");
     const p = parts.join("/");
     check(
-      !/(^|\/)build\.rs$|\.(?:so|wasm|rlib|rmeta|o|a|dll|exe|dylib|zip|bin)$/i.test(
+      p === "schema.bin" || !/(^|\/)build\.rs$|\.(?:so|wasm|rlib|rmeta|o|a|dll|exe|dylib|zip|bin)$/i.test(
         p,
       ),
       "Source libraries cannot contain build scripts or binaries",
@@ -98,9 +99,11 @@ export async function libraryPlan(files) {
       rust || cpp,
       "Expected src/lib.rs, Cargo.toml or include/ in libraries/" + id,
     );
+    const provider = lock.packages?.["libraries/" + id];
     records[id] = {
       sha256,
       ...(pin ? { publisher: pin.publisher } : {}),
+      ...(provider && { publisher:provider.publisher, handle:provider.handle }),
       rust,
       cpp,
       dependencies: [...deps].sort(),
@@ -131,6 +134,7 @@ export async function vendorLibrary(project, source, publisher) {
   const meta = json(source.get("library.json"));
   check(nameOK(meta.name), "Invalid library name");
   const lock = readLock(project);
+  await verifyPackages(project,lock);
   const name = meta.name,
     out = new Map(project);
   check(
@@ -146,6 +150,7 @@ export async function vendorLibrary(project, source, publisher) {
     );
     out.set("libraries/" + name + "/" + path, data);
   }
+  (lock.packages ??= {})["libraries/" + name] = { publisher, handle: await folderHandle(source) };
   lock.libraries[name] = { publisher, sha256: await fingerprint(source) };
   writeLock(out, lock);
   await libraryPlan(out);

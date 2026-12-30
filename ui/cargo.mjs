@@ -2,35 +2,20 @@ import { projectPlan } from "./app-plan.mjs";
 // Two-pass build of pinned app packages. The first API rlib breaks
 // the include_bytes! cycle. Only regenerated schemas feed the shipped code.
 import { optimizeService } from "./cargo-opt.mjs";
-import {
-  cargoDriver,
-  fundingProfile,
-  withCargoInputs,
-} from "./cargo-driver.mjs";
-import {
-  serviceSchemas,
-  schemaExterns,
-  schemaPaths,
-  schemaGenerator,
-  generateTicketSchemas,
-  generateFundingSchemas,
-  fundingGenerator,
-  fundingPaths,
-} from "./cargo-schema.mjs";
+import { cargoDriver, withCargoInputs } from "./cargo-driver.mjs";
+import { serviceSchemas } from "./cargo-schema.mjs";
 import { embedSchemas, verifySchemas } from "./schema.mjs";
 
-export const cargoProfile = "tickets-v2";
-import {nativeProfile, nativeName} from "./native-profile.mjs";
 function profile(settings) {
-  const native = settings.cargo === nativeProfile;
-  const funding = native || settings.cargo===fundingProfile;
-  const account = native ? nativeName(settings.components?.find(c=>c.role==="service")?.account) : funding ? "give" : "tickets";
+  const account = settings.components?.find(c=>c.role==="service")?.account;
+  const validator = settings.validator;
+  const cli = settings.components?.some(c=>c.role==="cli");
   const modules = {
     [account]: "server/" + account + ".wasm",
     ["r-" + account]: "server/" + account + "-query.wasm",
-    ...(funding ? {} : { "verify-tkt": "server/tickets-validate.wasm" }),
+    ...(validator ? { [validator]: "server/"+account+"-validate.wasm" } : {}),
     [account + "-client-plugin"]: "client/client-plugin.wasm",
-    ...(funding ? {} : { "tickets-cli-view": "cli/cli.wasm" }),
+    ...(cli ? { [account+"-cli-view"]: "cli/cli.wasm" } : {}),
   };
   const interfaces = {
     [account]: {
@@ -42,14 +27,14 @@ function profile(settings) {
       "node.graphql": "schema/node.graphql",
       "node.bin": "client-plugin/api/node.bin",
     },
-    "verify-tkt": { "service.schema.json": "schema/tickets-validate.json" },
+    ...(validator ? { [validator]: { "service.schema.json": "schema/"+account+"-validate.json" } } : {}),
     [account + "-client-plugin"]: {
       "node.bin": "client-plugin/api/node.bin",
       "node.graphql": "schema/node.graphql",
       "schema.bin": "schema/schema.bin",
       "schema.graphql": "schema/schema.graphql",
     },
-    "tickets-cli-view": {
+    [account+"-cli-view"]: {
       "schema.bin": "client-plugin/api/schema.bin",
       "schema.graphql": "client-plugin/api/schema.graphql",
     },
@@ -58,21 +43,14 @@ function profile(settings) {
     account,
     modules,
     interfaces,
-    paths: funding ? fundingPaths : schemaPaths,
-    generator: funding ? fundingGenerator : schemaGenerator,
-    generate: funding ? generateFundingSchemas : generateTicketSchemas,
-    ...(native?serviceSchemas(account):{}),
-    externs: funding
-      ? ["psio", account+"_core", account+"_client_api", account, "r_"+account]
-      : schemaExterns,
+    ...serviceSchemas(account,validator),
   };
 }
 export function validateCargo(project, m, app) {
-  const funding = m.cargo === fundingProfile || m.cargo===nativeProfile;
   const { account, modules, paths } = profile(m);
-  const languages = funding ? ["rust"] : ["rust", "cpp"];
+  const languages = m.components.some(c=>c.role==="service" && c.language==="cpp") ? ["rust","cpp"] : ["rust"];
   if (
-    (!funding && m.cargo !== cargoProfile) ||
+    m.cargo!=="service-v1" ||
     !languages.includes(m.implementation) ||
     !languages.every((language) =>
       m.components?.some(
@@ -86,13 +64,8 @@ export function validateCargo(project, m, app) {
       ),
     ) ||
     app.account !== account ||
-    (funding &&
-      (m.entry !== "ui/main.tsx" ||
-        m.queries !== "ui/queries" ||
-        m.generated !== "ui/generated" ||
-        ![...project.keys()].some((p) =>
-          /^ui\/queries\/.+\.graphql$/.test(p),
-        ))) ||
+    !m.entry || m.generated !== "ui/generated" || m.queries !== "ui/queries" ||
+    ![...project.keys()].some(p=>/^ui\/queries\/.+\.graphql$/.test(p)) ||
     m.schema !== "schema/schema.bin" ||
     m.sdl !== "schema/schema.graphql" ||
     m.rust ||
@@ -107,7 +80,13 @@ export function validateCargo(project, m, app) {
         "Remove generated input " + name + " before building from source.",
       );
   }
+  const pins = project.has("dependencies.lock") ?
+    JSON.parse(new TextDecoder().decode(project.get("dependencies.lock"))).packages ?? {} : {};
   for (const path of project.keys()) {
+    // Pinned test fixtures never enter the compiler volume or its outputs.
+    if (path.startsWith("inputs/") && Object.hasOwn(pins,path.split("/").slice(0,2).join("/"))) continue;
+    const provided = /^(libraries\/[A-Za-z0-9_-]+)\/schema\.bin$|^(deps\/[a-z0-9+-]+)\/query\.bin$/.exec(path);
+    if (provided && Object.hasOwn(pins,provided[1] ?? provided[2])) continue;
     if (
       /\.(?:rlib|rmeta|wasm|o|so|dylib|dll|bin|a)$/i.test(path) ||
       path.endsWith("/build.rs") ||
@@ -166,18 +145,18 @@ async function compileCargo(project, log, attempt, cache) {
     if (path.startsWith("server/")) {
       let linked;
       if (
-        name === "tickets" &&
+        name === account &&
         projectPlan(project).manifest
           .implementation === "cpp"
       ) {
         const { compileCppService } = await import("./cpp-service.mjs");
         const { generateBindings } = await import("./interface-bindings.mjs");
-        const bindings = generateBindings(schemas.get("schema/tickets.json"));
-        if (!bindings.has("cpp/include/services/user/Tickets.hpp"))
-          throw Error("Missing generated Tickets interface");
+        const bindings = generateBindings(schemas.get("schema/"+account+".json"), {bindings:project.get("bindings.json")});
+        if (![...bindings.keys()].some(path=>path.startsWith("cpp/include/services/user/")))
+          throw Error("Missing generated "+account+" interface");
         linked = await compileCppService(
           project,
-          "services/tickets.cpp",
+          "services/"+account+".cpp",
           log,
           cache,
           bindings,

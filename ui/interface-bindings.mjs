@@ -26,18 +26,13 @@ const num = n => {
   if (!/^(0|[1-9][0-9]{0,9})$/.test(String(n)) || Number(n)>4294967295) fail("invalid size or integer default");
   return Number(n);
 };
-const custom = new Map([
+const platformTypes = new Map([
   ["IPAddress", ["psibase::IPAddress", "psibase::IPAddress", '{ type: "IPV4Address", value: { bytes: Uint8Array } } | { type: "IPV6Address", value: { bytes: Uint8Array, zone: number } }',"psibase/SocketInfo.hpp"]],
   ["SocketEndpoint", ["psibase::SocketEndpoint", "psibase::SocketEndpoint", '{ type: "IPV4Endpoint" | "IPV6Endpoint" | "LocalEndpoint", value: unknown }',"psibase/SocketInfo.hpp"]],
   ["AccountNumber", ["psibase::AccountNumber", "psibase::AccountNumber", "{ value: bigint }"]],
   ["MethodNumber", ["psibase::MethodNumber", "psibase::MethodNumber", "{ value: bigint }"]],
   ["ServiceMethod", ["psibase::ServiceMethod", "psibase::ServiceMethod", "{ service: { value: bigint }, method: { value: bigint } }","psibase/nativeTables.hpp"]],
   ["Action", ["psibase::Action", "psibase::Action", "{ sender: { value: bigint }, service: { value: bigint }, method: { value: bigint }, rawData: Uint8Array }","psibase/block.hpp"]],
-  ["TokenName", ["psibase::TokenName", "psibase::services::token_types::TokenName", "{ value: bigint }","psibase/TokenName.hpp"]],
-  ["Tag", ["psibase::Tag", "psibase::services::tokens::Tag", "bigint","psibase/TokenNumbers.hpp"]],
-  ["Seq", ["psibase::Seq", "psibase::services::tokens::Seq", "bigint","psibase/TokenNumbers.hpp"]],
-  ["Precision", ["UserService::Precision","psibase::services::token_types::Precision","number","services/user/tokenTypes.hpp"]],
-  ["SubjectPublicKeyInfo", ["SystemService::AuthSig::SubjectPublicKeyInfo","psibase::services::auth_sig::SubjectPublicKeyInfo","Uint8Array","services/system/Spki.hpp"]],
   ["duration-nanos",["std::chrono::nanoseconds","psio::time::Duration<psio::time::Nanos>","bigint","psibase/time.hpp"]],
   ["duration-micros",["psibase::MicroSeconds","psibase::MicroSeconds","bigint","psibase/time.hpp"]],
   ["duration-seconds",["psibase::Seconds","psibase::Seconds","bigint","psibase/time.hpp"]],
@@ -153,11 +148,60 @@ function testVectors(schema, lookup, unwrap) {
   return JSON.stringify({version:1,service:schema.service,actions},null,2)+"\n";
 }
 
-export function generateBindings(schemaBytes,{vectors=false}={}) {
+// A publisher can name a native wrapper for a wire type. Only qualified names
+// and validated relative includes cross this boundary. TypeScript types are
+// derived from the wire shape, never inserted as source from the publisher.
+function adapters(bytes,service) {
+  const types = new Map(platformTypes);
+  const charFields = new Set(), charResults = new Set();
+  if (bytes === undefined) return { types, charFields, charResults };
+  if (!(bytes instanceof Uint8Array) || bytes.length>64*1024) fail("invalid binding descriptor");
+  const data=JSON.parse(decoder.decode(bytes));
+  const record=(item,keys)=>item && typeof item==="object" && !Array.isArray(item) &&
+    Object.keys(item).every(k=>keys.includes(k));
+  if(!record(data,["format","service","custom","charFields","charResults","metaSchema"]) ||
+      data.format!==1 || data.service!==service ||
+      (data.metaSchema!==undefined && data.metaSchema!=="ServiceSchema") ||
+      !Array.isArray(data.charFields??[]) || !Array.isArray(data.charResults??[]) ||
+      !record(data.custom??{},Object.keys(data.custom??{}))) fail("invalid binding descriptor for @"+service);
+  for (const pair of data.charFields??[]) {
+    if(typeof pair!=="string" || pair.split(".").length!==2) fail("expected Record.field");
+    charFields.add(pair.split(".").map(identifier).join("."));
+  }
+  for(const name of data.charResults??[]) charResults.add(identifier(name));
+  const qualified=(name,validate)=>{
+    if(typeof name!=="string" || name.length>256 || !name.includes("::")) fail("expected a qualified type name");
+    return name.split("::").map(validate).join("::");
+  };
+  const wires=new Map([["u8","number"],["u64","bigint"],["value64","{ value: bigint }"],["bytes","Uint8Array"]]);
+  for(const [id,item] of Object.entries(data.custom??{})) {
+    if(types.has(identifier(id)) || ["bool","utf8","string","hex"].includes(id) ||
+        !record(item,["cpp","rust","wire","header"]) || !wires.has(item.wire) ||
+        typeof item.header!=="string" || item.header.length>256 ||
+        !/^(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_-]+\.(?:hpp|h)$/.test(item.header))
+      fail("invalid custom binding "+id);
+    types.set(id,[qualified(item.cpp,cppName),qualified(item.rust,rustName),wires.get(item.wire),item.header,item.wire]);
+  }
+  return {types, charFields, charResults, metaSchema:data.metaSchema};
+}
+function checkWire(id,wire,type,unwrap) {
+  const unsigned=(t,bits)=>t?.Int?.bits===bits && t.Int.isSigned===false;
+  const t=unwrap(type);
+  if(wire==="u8" && unsigned(t,8) || wire==="u64" && unsigned(t,64)) return;
+  const members=t?.Object?.members;
+  if(wire==="value64" && members?.length===1 && members[0].name==="value" &&
+      unsigned(unwrap(members[0].type),64)) return;
+  const list=t?.Custom?.id==="hex"?unwrap(t.Custom.type):t;
+  if(wire==="bytes" && list?.List && unsigned(unwrap(list.List.type),8)) return;
+  fail("wire type mismatch for custom binding "+id);
+}
+
+export function generateBindings(schemaBytes,{vectors=false,bindings}={}) {
   if(schemaBytes.byteLength > 2*1024*1024)fail("schema too large");
   const raw = JSON.parse(decoder.decode(schemaBytes));
   const schema = raw?.schema ?? raw;
   const {stem,ns,title} = apiName(schema?.service);
+  const {types:custom, charFields, charResults, metaSchema}=adapters(bindings,schema.service);
   if(!Array.isArray(schema.types?.types) || schema.types.ir_version!==1 || !schema.actions || typeof schema.actions!=="object" || Array.isArray(schema.actions))
     fail("expected PSIO service contract and versioned types");
   const definitions = new Map();
@@ -220,7 +264,7 @@ export function generateBindings(schemaBytes,{vectors=false}={}) {
     seen.add(name);
     let value;
     const enumeration = def.Enum??def.Custom?.type?.value?.Enum;
-    if(name==="ServiceSchema" && schema.service==="packages") {
+    if(name===metaSchema) {
       // The SDK owns this recursive meta-schema, including Box<AnyType>.
       headers.add("psibase/schema.hpp");
       value=triple("psibase::ServiceSchema","psibase::ServiceSchema","{ service: { value: bigint }, types: unknown, actions: ReadonlyMap<string, unknown>, history: ReadonlyMap<string, unknown>, merkle: ReadonlyMap<string, unknown>, database: unknown }");
@@ -270,11 +314,10 @@ export function generateBindings(schemaBytes,{vectors=false}={}) {
       reserved.add(key);
       const fields=members(def.Object, depth+1);
       const flags=typeFlags(def.Object.attributes);
-      // The Transact service's native Claim holds raw bytes in vector<char>.
-      // PSIO gives vector<uint8_t> the same encoding but a distinct C++ identity.
-      if(schema.service==="transact" && key==="Claim") {
-        const raw=fields.find(f=>f.name==="rawData");
-        if(raw?.type.cpp==="std::vector<std::uint8_t>")raw.type={...raw.type,cpp:"std::vector<char>"};
+      // vector<char> and vector<uint8_t> share a wire encoding but differ in C++.
+      for(const field of fields) if(charFields.has(key+"."+field.name)) {
+        if(field.type.cpp!=="std::vector<std::uint8_t>")fail("expected byte field "+field.name);
+        field.type={...field.type,cpp:"std::vector<char>"};
       }
       cpp.push("struct "+key+" {\n"+fields.map(f=>"  "+f.type.cpp+" "+local(f.name)+";").join("\n")+"\n};");
       cpp.push(reflect(key,fields,"PSIO_REFLECT("+[key,...flags.cpp,...fields.map(f=>f.annotated)].join(", ")+")")+"\n");
@@ -347,7 +390,8 @@ export function generateBindings(schemaBytes,{vectors=false}={}) {
         if(arg.id==="string")return triple("std::string","psio::pssz::RawString","Uint8Array");
         if(arg.id==="hex")return {...inner(),ts:"Uint8Array"};
         if(!custom.has(arg.id))fail("unsupported custom type " + arg.id);
-        const [cpp,rs,ts,header]=custom.get(arg.id);
+        const [cpp,rs,ts,header,wire]=custom.get(arg.id);
+        if(wire)checkWire(arg.id,wire,arg.type,unwrap);
         if(header)headers.add(header);
         if(arg.id==="time-point-seconds"&&unwrap(arg.type).Int?.bits===32)
           return triple("psibase::TimePointSec32","psibase::TimePointSec32","bigint");
@@ -423,7 +467,10 @@ export function generateBindings(schemaBytes,{vectors=false}={}) {
       const obj = unwrap(group==="actions"?action.params:action.type)?.Object;
       const args = members(obj,0,true);
       const result = action.result ? {...render(action.result)} : triple("void","()","void");
-      if(schema.service==="transact" && name==="runAs" && result.cpp==="std::vector<std::uint8_t>")result.cpp="std::vector<char>";
+      if(group==="actions" && charResults.has(name)) {
+        if(result.cpp!=="std::vector<std::uint8_t>")fail("expected byte result "+name);
+        result.cpp="std::vector<char>";
+      }
       const flags = typeFlags(obj.attributes);
       const reflectArgs=[local(name),...(attribute(obj.attributes,"tuple")==="positional"?[]:args.map(a=>a.annotated)),...flags.cpp];
       if(result.attr)reflectArgs.push("returns("+result.attr+")");

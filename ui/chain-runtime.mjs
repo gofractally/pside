@@ -67,14 +67,9 @@ export async function createRuntime(get = bytes, observer) {
   };
   // Raw service code never travels through the scenario JSON parser. Every
   // slot has a separate size limit. Boot binds the staged bytes to their hashes.
-  run.stageServices = (modules, account = "tickets") => {
-    const tickets = account === "tickets";
-    if (!Array.isArray(modules) || modules.length !== (tickets ? 3 : 2))
-      throw Error(
-        tickets
-          ? "Expected the three Tickets service modules."
-          : "Expected both the application and query service modules.",
-      );
+  run.stageServices = modules => {
+    if (!Array.isArray(modules) || ![2,3].includes(modules.length))
+      throw Error("Expected service, query and optional validator modules.");
     for (const [slot, code] of modules.entries()) {
       if (!(code instanceof Uint8Array))
         throw Error("Missing project service Wasm.");

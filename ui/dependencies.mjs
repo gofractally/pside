@@ -9,7 +9,8 @@ import {
   describeCheck,
 } from "./interface-project.mjs";
 import { vendorLibrary, libraryPlan } from "./project-libraries.mjs";
-import { safePath, fingerprint } from "./files.mjs";
+import { safePath, fingerprint, ordinaryBytes } from "./files.mjs";
+import { materialize, packageEntries } from "./provider-packages.mjs";
 const valid = (name) =>
   typeof name === "string" &&
   /^[a-z][a-z0-9-]{0,23}(?:\+[1-9]\d{0,2})?$/.test(name) &&
@@ -24,7 +25,7 @@ const description = (service, client) => {
   const name = service?.package || client?.package;
   return name
     ? name + " · " + (client ? "Client plugin" : "Service")
-    : "Declared by this project. No reference is available in this SDK.";
+    : "Declared by this project. Fetch the provider export for its API.";
 };
 
 export function dependencyPicker({
@@ -91,7 +92,7 @@ export function dependencyPicker({
     const row = rows.find((r) => r.name === name);
     requireValid(
       row && ["add", "remove"].includes(operation),
-      "Choose an external account from this SDK.",
+      "Choose an external account.",
     );
     const bytes = files.get(path);
     requireValid(
@@ -140,6 +141,139 @@ function button(text, cls, click) {
   return b;
 }
 
+// A local cache is a directory containing one subdirectory per Files CID.
+// Ignore unrelated entries entirely, including their bytes. Verification and
+// deduplication are shared with the CLI through materialize().
+export function cacheReader(selection) {
+  const folders = new Map();
+  for (const file of selection) {
+    const path = file.webkitRelativePath ?? "";
+    const [, handle, relative] = /^[^/]+\/([^/]+)\/(.+)$/.exec(path) ?? [];
+    if (!handle) continue;
+    if (!folders.has(handle)) folders.set(handle, []);
+    folders.get(handle).push([relative, file]);
+  }
+  let bytes = 0, count = 0;
+  return async ({handle}) => {
+    const tree = new Map();
+    for (const [path, file] of folders.get(handle) ?? []) {
+      safePath(path);
+      requireValid(!tree.has(path), "Duplicate cached file " + path);
+      requireValid(++count <= 16384 && (bytes += file.size) <= ordinaryBytes,
+        "The selected provider exports exceed the project size limit.");
+      tree.set(path, new Uint8Array(await file.arrayBuffer()));
+    }
+    return tree;
+  };
+}
+
+// Providers and nested starters are part of the same source snapshot.
+// Discover their locks before parsing manifests that may need those inputs.
+export function missingExports(files, pins = packageEntries(files)) {
+  const missing = new Set(pins.map(([mount]) => mount));
+  if (!missing.size) return missing;
+  for (const path of files.keys()) {
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+      missing.delete(path.slice(0, i));
+    }
+    if (!missing.size) break;
+  }
+  return missing;
+}
+
+function providerPanel({ files, network, policy, dialog, run, commit }) {
+  const pins = packageEntries(files);
+  if (!pins.length) return 0;
+  const absent = missingExports(files, pins);
+  const missing = absent.size;
+  const panel = el("details", "dep-providers");
+  const label = missing ? missing + " of " + pins.length + " missing" : pins.length + " in project";
+  panel.append(el("summary", "", "Locked provider exports · " + label));
+  panel.open = !!missing;
+  const body = el("div", "dep-response");
+  const status = el("p", "dep-muted", missing
+    ? "Fetch missing packages by Files CID or choose a local cache containing one folder per CID. Existing files are checked and kept."
+    : "All provider folders are present. Check compatibility to verify their contents.");
+  status.setAttribute("role", "status");
+  body.append(status);
+  if (missing) {
+    const bar = el("div", "dep-bar");
+    const cache = el("input");
+    cache.type = "file";
+    cache.webkitdirectory = true;
+    cache.hidden = true;
+    cache.setAttribute("aria-label", "Provider export cache");
+    function fetchFrom(load) {
+      return run(async () => {
+        const next = await materialize(new Map(files), async (pin, mount, path) => {
+          requireValid(dialog.open, "Fetch cancelled.");
+          status.textContent = "Checking " + (path ?? mount) + " · " + pin.handle;
+          return load(pin, mount);
+        });
+        commit(next);
+      });
+    }
+    cache.onchange = () => {
+      if (cache.files.length) fetchFrom(cacheReader(cache.files));
+      cache.value = "";
+    };
+    const address = el("input");
+    address.type = "url";
+    address.placeholder = "Network URL";
+    address.setAttribute("aria-label", "Files network URL");
+    address.value = policy?.network ?? network ?? "";
+    address.readOnly = !!policy;
+    if (policy && !policy.network) {
+      address.placeholder = "Start psidk web --network URL";
+      address.title = "Allow the exact Files origin by starting psidk web --network URL";
+    }
+    address.spellcheck = false;
+    address.autocomplete = "off";
+    const fetchFiles = button("Fetch from Files", "primary", () => {
+      const origin = address.value.trim();
+      if (!origin) { address.focus(); return; }
+      return fetchFrom(async ({handle}) => {
+        // readStore accepts HTTPS domains and loopback HTTP only, with
+        // credentials omitted for cross-origin requests.
+        const {readStore} = await import("./store-read.mjs");
+        return (await readStore(origin, handle)).files;
+      });
+    });
+    fetchFiles.disabled = !address.value.trim();
+    address.oninput = () => { fetchFiles.disabled = !address.value.trim(); };
+    address.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) fetchFiles.click();
+    };
+    bar.append(address, fetchFiles);
+    if ((!policy || policy.github) && pins.some(([, pin]) => pin.locations?.length)) {
+      bar.append(button("Fetch public GitHub exports", "", () => {
+        let github;
+        return fetchFrom(async (pin, mount) => {
+          github ??= (await import("./provider-github.mjs")).githubReader();
+          return github(pin, mount);
+        });
+      }));
+    }
+    bar.append(button("Choose local cache…", "", () => cache.click()), cache);
+    body.append(bar);
+    if (policy && (!policy.network || !policy.github))
+      body.append(el("p", "dep-muted", "To allow remote reads, start psidk web with --network URL for Files or --github for public repositories."));
+  }
+  const details = el("details");
+  details.append(el("summary", "", "Review publishers and CIDs"));
+  for (const [name, pin] of pins) {
+    const row = el("div", "dep-refs");
+    row.append(el("strong", "", name + " · @" + pin.publisher +
+      (absent.has(name) ? " · missing" : "")), el("code", "", pin.handle));
+    for (const location of pin.locations ?? []) row.append(el("small", "", location));
+    details.append(row);
+  }
+  body.append(details);
+  panel.append(body);
+  dialog.append(panel);
+  return missing;
+}
+
 export function showDependencies({
   files,
   index,
@@ -148,6 +282,7 @@ export function showDependencies({
   changed,
   inspect,
   network,
+  policy,
   current = () => true,
 }) {
   const dialog = el("dialog");
@@ -162,11 +297,21 @@ export function showDependencies({
   dialog.append(head);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog);
-  let model;
+  const snapshot = new Map(files);
+  const notice = el("div", "dep-error");
+  notice.setAttribute("role", "alert");
+  let model, pending = false;
   try {
+    if (providerPanel({files, network, policy, dialog, run, commit})) {
+      // A missing provider can itself contain a Cargo.toml referenced by
+      // app.toml. Asking for a project plan now would hide the real problem.
+      dialog.append(notice);
+      dialog.showModal();
+      return dialog;
+    }
     model = dependencyPicker({ files, index, clients, parts });
   } catch (e) {
-    dialog.append(el("p", "dep-error", e.message));
+    dialog.append(el("p", "dep-error", e.message), notice);
     dialog.showModal();
     return dialog;
   }
@@ -181,8 +326,6 @@ export function showDependencies({
   search.autofocus = true;
   const list = el("div", "dep-list");
   const detail = el("div", "dep-detail");
-  const notice = el("div", "dep-error");
-  notice.setAttribute("role", "alert");
   const footer = el("div", "dep-footer");
   const source = el("code", "", path);
   let projectOnly = false,
@@ -223,11 +366,10 @@ export function showDependencies({
     action,
   );
   dialog.append(toolbar, body, notice, footer);
-  const snapshot = new Map(files);
   const actions = el("div", "dep-bar");
   const origin = el("select");
   origin.setAttribute("aria-label", "Interface source");
-  origin.add(new Option("SDK snapshot", ""));
+  origin.add(new Option("Locked provider exports", ""));
   if (network) origin.add(new Option("Connected network", network));
   actions.append(
     origin,
@@ -268,7 +410,6 @@ export function showDependencies({
     if (name && displayed.some((r) => r.name === name))
       select(displayed.find((r) => r.name === name));
   };
-  let pending = false;
   async function run(fn) {
     if (pending) return;
     pending = true;
@@ -449,7 +590,7 @@ export function showDependencies({
     action.hidden = !row;
     if (!row) {
       detail.append(
-        el("p", "dep-muted", "Try another search or show all SDK accounts."),
+        el("p", "dep-muted", "Try another search or show all linked accounts."),
       );
       return;
     }

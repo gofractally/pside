@@ -195,9 +195,9 @@ const plain = (s) =>
   s
     .slice(0, 512)
     .replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, " ");
-const tickets = (build) => build.account === "tickets";
-const view = (build) => (tickets(build) ? build.preview : build.nativeView);
-const title = (build) => (tickets(build) ? "Tickets" : "@" + build.account);
+const hasPasses = build => !!build.fixture?.passes;
+const view = (build) => (hasPasses(build) ? build.preview : build.nativeView);
+const title = (build) => ("@" + build.account);
 
 const el = (tag, name, text) => {
   const node = document.createElement(tag);
@@ -320,7 +320,7 @@ export function playground({ say }) {
   const ids = new Map(),
     routes = new Map();
   function balance(name) {
-    if (!name || !funds?.balances || tickets(payload)) return "";
+    if (!name || !funds?.balances || hasPasses(payload)) return "";
     return (
       " · " +
       (funds.balances[name] / 10 ** funds.precision).toFixed(funds.precision) +
@@ -431,7 +431,7 @@ export function playground({ say }) {
     closePage();
     active = true;
     const at = session;
-    const legacy = tickets(payload);
+    const legacy = hasPasses(payload);
     key = crypto.randomUUID();
     who.value = account;
     $("wallet").hidden = !legacy;
@@ -516,8 +516,8 @@ export function playground({ say }) {
     prompt(
       "Switch test account",
       [
-        tickets(payload)
-          ? "Each account has its own tickets and test balance."
+        hasPasses(payload)
+          ? "Each account has its own passes and test balance."
           : "Switching accounts keeps the test ledger and clears local permissions.",
       ],
       [...who.options].map((o) => [
@@ -532,7 +532,7 @@ export function playground({ say }) {
     const { source, data, ports } = event;
     if (!active || !frame || event.origin !== "null" || !source) return;
     const outer = frame.contentWindow;
-    const legacy = tickets(payload);
+    const legacy = hasPasses(payload);
     if (!outer || source !== (legacy ? outer : outer[0])) return;
     // This app gets only the ports established before its code started.
     event.stopImmediatePropagation();
@@ -610,7 +610,7 @@ export function playground({ say }) {
               "camera",
             ].includes(m.op)
           )
-            throw Error("Passes are available only in Tickets.");
+            throw Error("This fixture does not enable passes.");
           const value = await passes.request(account, {
             ...m.fields,
             op: m.op,
@@ -634,8 +634,8 @@ export function playground({ say }) {
   }
   addEventListener("message", receive, true);
   function boot(seed = true) {
-    const legacy = tickets(payload);
-    seed = legacy && seed;
+    const legacy = hasPasses(payload);
+    seed = !!payload.fixture?.seed && seed;
     end();
     project = payload;
     funds = null;
@@ -780,6 +780,7 @@ export function playground({ say }) {
     };
     send({
       type: "boot",
+      source: new Map([...payload.files].filter(([p]) => p.startsWith("source/")).map(([p, b]) => [p.slice(7), b])),
       plugin: payload.files.get("client/client-plugin.wasm"),
       services: serviceFiles(payload),
       account: payload.account,
@@ -798,11 +799,11 @@ export function playground({ say }) {
     prompt(
       "Reset local chain?",
       [
-        tickets(payload)
+        hasPasses(payload)
           ? "This clears test transactions and saved passes. Your source files stay in the editor."
           : "This clears test transactions and permissions and restores the starting balances. Your source files stay in the editor.",
       ],
-      !tickets(payload)
+      !hasPasses(payload)
         ? [
             [null, "Cancel"],
             ["empty", "Reset chain", true],
@@ -823,7 +824,7 @@ export function playground({ say }) {
   // Declarative script, limited to THIS test view. Only verified broker
   // presentations and the simulated camera are actionable outside the iframe.
   async function exercise(steps) {
-    account = tickets(payload) ? "bob" : "alice";
+    account = hasPasses(payload) ? "bob" : "alice";
     boot(true);
     const token = (scripted = { progress: "Starting UI test…" });
     proof = [];
@@ -923,7 +924,7 @@ export function playground({ say }) {
             ? typeof arg?.name !== "string" || typeof arg.value !== "string"
             : typeof arg !== "string") ||
           (op === "pass" &&
-            (!tickets(payload) || (arg !== "capture" && arg !== "scan")))
+            (!hasPasses(payload) || (arg !== "capture" && arg !== "scan")))
         )
           throw Error("Invalid Home UI step.");
       }
@@ -954,7 +955,7 @@ export function playground({ say }) {
         return;
       }
       if (payload?.account !== result.account)
-        account = tickets(result) ? "bob" : "alice";
+        account = hasPasses(result) ? "bob" : "alice";
       payload = result;
       if (project && worker && sameRuntime(project, result)) {
         project = result;
@@ -977,8 +978,8 @@ export function playground({ say }) {
   };
 }
 const servicesOf = (build) =>
-  tickets(build)
-    ? ["tickets", "tickets+1", "tickets+255"]
+  build.files.has("server/"+build.account+"-validate.wasm")
+    ? [build.account, build.account+"+1", build.account+"+255"]
     : [build.account, build.account + "+1"];
 const servicePath = (name) => "server/" + name.replace(/\+1$/, "-query").replace(/\+255$/, "-validate") + ".wasm";
 

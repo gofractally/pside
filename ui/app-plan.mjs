@@ -4,6 +4,7 @@ import { createReader } from "./reader.mjs";
 import { localInput } from "./project.mjs";
 import { readApp, planProject, inside } from "./app-kit.mjs";
 
+export { rustLibraries } from "./app-kit.mjs";
 const read = createReader(await localInput("reader.wasm"));
 export const readToml = bytes => read.cargo(bytes);
 const text = new TextDecoder("utf-8", {fatal:true});
@@ -36,10 +37,11 @@ export function projectPlan(files) {
   const units = app.units;
   const service = units.find(part => part.role === "service");
   const workspace = files.has("Cargo.toml") && files.has("client-plugin/api/Cargo.toml");
-  if (app.libraries.length) {
-    const first = app.libraries[0];
-    throw Error("This compiler profile cannot link library " + first.name +
-      (first.origin.handle ? " (" + first.origin.handle + ")" : "") + ". No network access during a build.");
+  for (const lib of app.libraries) {
+    const mount = "libraries/" + lib.name;
+    const pin = files.has("dependencies.lock") && json(files.get("dependencies.lock")).packages?.[mount];
+    if (!lib.origin?.handle || lib.origin.handle !== pin?.handle)
+      throw Error("Pin " + mount + " using its app.toml handle in dependencies.lock.");
   }
   for (const unit of units) {
     if (unit.stackSize || unit.ownHeaders || unit.uses.length)
@@ -48,13 +50,14 @@ export function projectPlan(files) {
   if (workspace && service) {
     // The prepared workspace fixes the supported graph and compiler options.
     // Both implementations share the Rust reflection, query and client crates.
-    const ledger = account === "tickets";
+    const validator = units.find(u => u.role === "validate");
+    const cppSource = "services/" + account + ".cpp";
     const folders = { service:"service", query:"query-service", plugin:"client-plugin",
-      ...(ledger ? {cli:"cli-view", validate:"verify"} : {}) };
+      ...(units.some(u => u.role === "cli") && {cli:"cli-view"}), ...(validator && {validate:"verify"}) };
     if (units.length !== Object.keys(folders).length) throw Error("Unexpected roles in " + account + " workspace.");
     for (const unit of units) {
-      const expected = unit.language === "cpp" && unit.role === "service" && ledger
-        ? "services/tickets.cpp" : folders[unit.role];
+      const expected = unit.language === "cpp" && unit.role === "service"
+        ? cppSource : folders[unit.role];
       if (unit.source !== expected) throw Error("The prepared workspace requires " + expected + " for [" + unit.role + "].");
     }
     const implementation = service.language;
@@ -63,9 +66,9 @@ export function projectPlan(files) {
       role, source, language, dependencies,
       account: account + (role === "query" ? "+1" : role === "verify" ? "+255" : "")
     });
-    const deps = app.dependencies.filter(d=>!d.byBuild && d.account !== "home").map(d=>d.account);
+    const deps = app.dependencies.filter(d=>!d.byBuild).map(d=>d.account);
     add("service",rustFile(files, "service"),"rust",deps);
-    if (ledger) add("service","services/tickets.cpp","cpp",deps);
+    if (files.has(cppSource)) add("service",cppSource,"cpp",deps);
     for (const unit of units) {
       if (unit.role === "service") continue;
       add(unit.role === "validate" ? "verify" : unit.role, rustFile(files,unit.source));
@@ -74,7 +77,8 @@ export function projectPlan(files) {
     add("api",rustFile(files,"client-plugin/api"));
     add("ui",entry,"tsx");
     Object.assign(manifest,{components, implementation,
-      cargo: ledger ? "tickets-v2" : account==="give" ? "funding-v1" : "service-v1",
+      cargo: "service-v1",
+      ...(validator && {validator: readToml(files.get(validator.source + "/Cargo.toml")).package.name}),
       queries:"ui/queries",generated:"ui/generated",schema:"schema/schema.bin",sdl:"schema/schema.graphql",
       typescript:"strict"});
   } else if (units.length) {

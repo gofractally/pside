@@ -2,7 +2,6 @@
 // test oracle or prebuilt app binary comes from the development environment.
 import { localInput } from "./project.mjs";
 export const nativeProfile = "service-v1";
-const text = new TextDecoder("utf-8",{fatal:true});
 const enc = new TextEncoder();
 const reserved = new Set("tickets accounts transact tokens nft supervisor auth user home psi carol bob alice other door appstore code verify cli core psibase psio self crate super pub mod struct fn use type static enum main std alloc test async await dyn move".split(" "));
 
@@ -22,12 +21,35 @@ function manifest(doc) {
     "["+section+"]\n"+Object.entries(entries).map(([k,v]) => k+" = "+toml(v)+"\n").join("")).join("\n"));
 }
 
-// Use the SDK's locked five-unit dependency graph. Only local crate names
-// and paths vary. Validate the resulting manifests again in the driver.
-export async function nativeManifests(name, workspace) {
+// Derive each manifest directly from the project's chosen name. Application
+// libraries are added later, when the developer locks a provider export.
+export async function nativeManifests(name) {
   const a = nativeName(name);
-  const sdk = workspace ?? JSON.parse(text.decode(await localInput("sdk/cargo/workspace.json")));
-  const docs = JSON.parse(JSON.stringify(sdk.give).replaceAll("give",a));
+  const shared = {workspace:true};
+  const hack = {"psibase-user-workspace-hack":shared};
+  const core = {[a+"-core"]:{path:"../core"}};
+  const common = {psio:shared,psibase:shared,serde:shared,...hack};
+  const crate = (name,path,dependencies,client=false) => ({
+    package:{name,edition:shared,version:shared,publish:shared},
+    lib:{path,"crate-type":client ? ["cdylib","rlib"] : ["rlib"]},
+    dependencies,
+  });
+  const docs = {
+    "core/Cargo.toml":crate(a+"-core","../shared/"+a+"_types.rs",common),
+    "service/Cargo.toml":crate(a,"../services/"+a+".rs",{
+      ...core,...common,psibase_service:shared,psibase_macros:shared,"async-graphql":shared,
+    }),
+    "query-service/Cargo.toml":crate("r-"+a,"../services/"+a+"_query.rs",{
+      [a]:{path:"../service"},...core,...common,psibase_service:shared,
+    }),
+    "client-plugin/api/Cargo.toml":crate(a+"-client-api","../../shared/"+a+"_api.rs",{
+      psio:shared,psibase_client_plugin:shared,
+    }),
+    "client-plugin/Cargo.toml":crate(a+"-client-plugin","../client/"+a+"_plugin.rs",{
+      [a+"-client-api"]:{path:"api"},...core,psio:shared,psibase:shared,
+      psibase_client_plugin:shared,"event-wire":shared,"psio-pql-macros":shared,
+    },true),
+  };
   const project = new Map();
   for (const [file, doc] of Object.entries(docs)) {
     doc.package.description = doc.package.name;

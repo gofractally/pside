@@ -2,11 +2,13 @@
 // Compile only the declared worker and its transitive local prerequisites.
 // A test reactor uses the caller's scratch source with #[test] exports.
 import { unitDriver } from "./units/network/unit-driver.mjs";
-import { unitPlan } from "./units/network/units.mjs";
+import { unitPlan, kitFiles, mountUnit } from "./units/network/units.mjs";
+import { verifyPackages } from "./provider-packages.mjs";
 import { checkSDK } from "./units/network/provenance.mjs";
 
 export async function compileTestWorker(project, log, testLibrary, target) {
   await checkSDK(project);
+  await verifyPackages(project);
   const {driver,graph} = await unitDriver(project,log);
   const plan = unitPlan(project,graph);
   const required = new Set([target]);
@@ -20,12 +22,11 @@ export async function compileTestWorker(project, log, testLibrary, target) {
   }
   for (const unit of plan) {
     if (!required.has(unit.name)) continue;
-    for (const path of unit.files)
-      driver.fs.writeFile(driver.root + "/" + path,project.get(path));
+    await mountUnit(driver,unit,project);
     const {name,root,entry,externs} = unit;
     const type = name === target ? "cdylib" : "rlib";
     const cfg = name === testLibrary ? [...unit.cfg,"test"] : unit.cfg;
-    driver.units.set(name,{root,entry,externs,types:[type],package:{description:name},cfg});
+    driver.units.set(name,{root,entry,externs,pkgVersion:unit.pkgVersion,types:[type],package:{description:name},cfg});
     log("Rust  " + name + " · " + type);
     const bytes = await driver.compile(name,type);
     if (name === target) {
@@ -62,19 +63,35 @@ function testUnit(project, unit, graph) {
 }
 async function compileUnit(driver, unit, project, type, log, cfg = []) {
   const { name, root, entry, externs } = unit;
-  for (const path of unit.files) driver.fs.writeFile(driver.root + "/" + path, project.get(path));
-  driver.units.set(name, {root, entry, externs, types:[type], package:{description:name}, cfg:[...unit.cfg, ...cfg]});
+  await mountUnit(driver,unit,project);
+  driver.units.set(name, {root, entry, externs, pkgVersion:unit.pkgVersion, types:[type], package:{description:name}, cfg:[...unit.cfg, ...cfg]});
   log("Rust tests  " + name + " · " + type);
   return driver.compile(name, type);
 }
 
-async function compileHost(log) {
-  const { testerFiles } = await import("./test-chain.mjs");
+async function compileHost(project,log) {
+  const mount="inputs/test-chain-kit";
+  const pins=await verifyPackages(project);
+  if (!Object.hasOwn(pins,mount)) throw Error("Rust service tests require a pinned "+mount+" package.");
+  const sources="inputs/test-host";
+  if (!Object.hasOwn(pins,sources)) throw Error("Rust service tests require a pinned "+sources+" package.");
   const host = new Map([["app.toml", encode('account = "test-host"\n[service]\nsource = "test-chain"\n')]]);
-  for (const [path, data] of Object.entries(testerFiles)) host.set(path, encode(data));
+  // Only the Cargo manifest and Rust sources reach the compiler. The host
+  // runs as Wasm in a disposable worker with the SDK's fixed import adapter.
+  for (const [path,data] of project) {
+    if (!path.startsWith(sources+"/")) continue;
+    const file=path.slice(sources.length+1);
+    if (file==="Cargo.toml" || file.startsWith("src/")) host.set("test-chain/"+file,data);
+  }
   const { driver, graph } = await unitDriver(host, log);
   const plan = unitPlan(host, graph);
-  if (plan.length !== 1 || !plan[0].kit) throw Error("Missing SDK chain fixture.");
+  if (plan.length !== 1) throw Error("Expected one Rust test host.");
+  const unit=plan[0];
+  unit.kit=mount+"/";
+  for (const path of kitFiles(project,unit.root,unit.kit)) {
+    host.set(path,project.get(path));
+    unit.files.push(path);
+  }
   return compileUnit(driver, plan[0], host, "cdylib", log, ['feature="live"']);
 }
 
@@ -85,7 +102,7 @@ export async function compileRustTests(project, scratch, crates, outputs, log) {
   const { files } = await buildWithArtifacts(project, log);
   for (const [path, bytes] of files)
     if (/^server\/[^/]+\.wasm$/.test(path)) outputs.set(path, bytes);
-  outputs.set("rust-tests/chain.wasm", await compileHost(log));
+  outputs.set("rust-tests/chain.wasm", await compileHost(project,log));
   const { driver, graph } = await unitDriver(project, log);
   for (const [path, bytes] of files) driver.fs.writeFile(driver.root + "/" + safePath(path), bytes);
   const plan = unitPlan(project, graph);

@@ -1,6 +1,5 @@
-// Prepared C++ service ABI. The SDK's service.pack contains both the headers
-// used by the compiler and the ones reflected by tools/prepare-accounts.mjs.
-// Applications supply implementation sources. No project schema is trusted.
+// The provider's CID pins a reflected service/query ABI and its headers.
+// The compiler, linker and platform sysroot are independently pinned by the SDK.
 import {projectPlan} from "./app-plan.mjs";
 import {localInput} from "./project.mjs";
 import {embedSchemas, verifySchemas} from "./schema.mjs";
@@ -14,18 +13,28 @@ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("
 const check=(ok,why)=>{ if(!ok) throw Error(why); };
 
 export async function prepareUnitCpp(project,read=localInput) {
-  const {manifest}=projectPlan(project);
-  const prepared=json(await read("sdk/cargo/cpp-targets.json"));
+  const {app,manifest}=projectPlan(project);
+  const mount="inputs/"+app.account;
+  const metadata=project.get(mount+"/cpp-targets.json");
+  check(metadata && metadata.length<=4*1024*1024,"Missing or oversized "+mount+"/cpp-targets.json");
+  const prepared=json(metadata);
   const pins=json(await read("sdk/cargo/psidk.json"));
   check(prepared.format===1 && ["clang.wasm","wasm-ld.wasm","service.pack"]
     .every(name=>prepared.pins[name]===pins[name] && /^[a-f0-9]{64}$/.test(pins[name])),
     "The prepared C++ schemas require the matching compiler and platform headers.");
+  const inputs=new Map();
+  check(prepared.headers && typeof prepared.headers==="object" && !Array.isArray(prepared.headers),
+    "Invalid C++ provider headers");
   for (const [path,hash] of Object.entries(prepared.headers)) {
+    check(/^include\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.hpp$/.test(path),"Invalid C++ header "+path);
+    const header=project.get(mount+"/"+path);
+    check(header && header.length<=4*1024*1024 && await digest(header)===hash,
+      "Missing or stale reflected C++ header "+path);
+    inputs.set(mount+"/"+path,header);
     // Optional native test mirrors must agree with the compiled header.
     const mirror=project.get("native/cpp/"+path);
     if (mirror) check(await digest(mirror)===hash,"Stale native header mirror "+path);
   }
-  const inputs=new Map();
   for(const [path,bytes] of project) {
     if(!/^services\/[A-Za-z0-9_-]+\.(?:cpp|hpp|h|inc|tpp|hh)$/.test(path)) continue;
     check(bytes.length<=4*1024*1024,"Oversized C++ input "+path);
@@ -55,7 +64,7 @@ export async function prepareUnitCpp(project,read=localInput) {
       const copy=json(reference);
       check(copy.flags?.length===0 && (copy.server??null)===info.server &&
         JSON.stringify(copy.schema)===JSON.stringify(target.schema),
-        "The reference ABI in "+source.replace(/\.cpp$/, ".json")+" differs from the SDK.");
+        "The reference ABI in "+source.replace(/\.cpp$/, ".json")+" differs from its provider.");
     }
     units.push({...unit,info});
   }

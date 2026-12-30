@@ -354,7 +354,7 @@ export function testSession() {
           });
           continue;
         }
-        const report = await runChain(script, signal);
+        const report = await runChain(script, signal, files);
         if (!report?.results?.length) throw Error("No checks in " + path);
         const ms = performance.now() - before;
         result.testsMs += ms;

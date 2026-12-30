@@ -14,7 +14,7 @@ type DebugCommand = {
 };
 type VerifyInput = {files: SourceFiles} | {zip: Uint8Array} | {network: string; account: string};
 type LabCommand =
-  | {type: "boot"; plugin: Uint8Array; account: string; services?: Record<string, Uint8Array>; seed?: boolean}
+  | {type: "boot"; source: SourceFiles; plugin: Uint8Array; account: string; services?: Record<string, Uint8Array>; seed?: boolean}
   | ({session: number; seq?: number} & (
     | {type: "snapshot" | "suspend"}
     | {type: "start"; user: string}
@@ -53,12 +53,12 @@ export interface WorkerRequest {
 type Lab = Awaited<ReturnType<typeof import("./live.mjs").createLab>>;
 type DebugSession = Awaited<ReturnType<typeof import("./debug-session.mjs").debugSession>>;
 interface BuildOutput {
+  fixture?: {passes?: boolean; seed?: boolean};
   files: SourceFiles;
   account?: string;
   preview?: Uint8Array;
   nativeView?: Uint8Array;
   previewError?: string;
-  checkedService?: Pick<Awaited<ReturnType<typeof import("./test-funding.mjs").testFunding>>, "checks" | "refused" | "balances" | "efficiency">;
 }
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -143,6 +143,8 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
             m.seed,
             m.services,
             m.account,
+            undefined,
+            m.source,
           );
         } else {
           if (!lab) throw Error("Start the test chain first.");
@@ -169,7 +171,8 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     if (e.data.runChain) {
       const { execute } = await import("./sdk/test-chain.mjs");
-      postMessage({ chainReport: await execute(e.data.script) });
+      const { simulator } = await import("./provider-packages.mjs");
+      postMessage({ chainReport: await execute(e.data.script, await simulator(requireSource(files))) });
       return;
     }
     if (!files) throw Error("Build requires a source tree.");
@@ -195,10 +198,12 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       line: "Source snapshot · " + files.size + " files · included in release",
     });
     const profile = projectPlan(files).manifest.cargo;
+    const { fixtureOptions } = await import("./provider-packages.mjs");
+    output.fixture = fixtureOptions(files);
     if (
-      (e.data.nativePreview || profile === "service-v1" || (profile === "funding-v1" && files.has("tests/home.json"))) &&
+      (e.data.nativePreview || files.has("tests/home.json") || !files.has("tests/adapter.ts")) &&
       profile &&
-      output.account !== "tickets"
+      !output.fixture?.passes
     ) {
       const { nativeView } = await import("./preview-build.mjs");
       const view = new Map(files);
@@ -213,21 +218,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       }
     }
     if (
-      profile === "funding-v1" &&
-      output.files.has("server/give.wasm") &&
-      e.data.runServiceChecks
-    ) {
-      const { testFunding } = await import("./test-funding.mjs");
-      const { checks, refused, balances, efficiency } = await testFunding(
-        output.files,
-        (line?: string) => postMessage({ seq, line }),
-      );
-      output.checkedService = { checks, refused, balances, efficiency };
-    }
-    if (
-      !e.data.nativePreview &&
-      profile === "funding-v1" &&
-      output.account === "give" &&
+      !e.data.nativePreview && profile && !files.has("tests/home.json") &&
       files.has("tests/adapter.ts")
     ) {
       const { sourceLayout } = await import("./layout.mjs");
@@ -238,7 +229,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const {name, entry} = projectPlan(files).manifest;
       output.preview = (await build(sourceLayout(preview), undefined, undefined, {name, entry})).files.get("site/app.js");
     }
-    if (output.account === "tickets") {
+    if (output.fixture?.passes) {
       const { localView } = await import("./preview-build.mjs");
       try {
         const view = new Map(files);

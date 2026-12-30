@@ -8,7 +8,6 @@ const readJson = (b) =>
   JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b));
 export function profile(files) {
   const m = projectPlan(files).manifest;
-  if (m.selfHost !== undefined) return "self";
   if (m.cargo !== undefined) return "cargo";
   if (m.rust && m.cpp) throw Error("Use one module language per project.");
   return m.rust ? "rust" : m.cpp ? "cpp" : "web";
@@ -42,8 +41,6 @@ export async function checkSDK(files, read = localInput) {
     throw Error(
       "The SDK differs from pside.lock. Restore the pinned inputs before release.",
     );
-  if (kind === "self" && !inputs.includes("sdk/cargo/app-rust.json"))
-    throw Error("This SDK lacks the platform libraries for this self-build. Select a matching platform SDK.");
   return actual.sdk;
 }
 export async function record(files, result, commit, tree, sdk) {

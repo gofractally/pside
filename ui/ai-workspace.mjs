@@ -1,3 +1,4 @@
+import { apiCatalog } from "./account-api.mjs";
 import { projectPlan, readToml } from "./app-plan.mjs";
 import { editDependency } from "./app-edit.mjs";
 import { feedback } from "./efficiency.mjs";
@@ -41,15 +42,14 @@ export const draftGit = (tree, repo) => agentGit(tree, repo, fileText);
 const at = (a, k) => (a && Object.hasOwn(a, k) ? a[k] : undefined);
 const compact = (x) => (typeof x === "string" ? x : JSON.stringify(x));
 let sdk;
-export async function workspaceIndex(network = "", signal) {
+export async function workspaceIndex(network = "", signal, project = new Map()) {
   sdk ??= Promise.all([
-    readJSON("sdk/accounts.json"),
-    readJSON("sdk/client-api.json"),
     localInput("templates/skills/psibase/SKILL.md"),
     readJSON("templates/skills/psibase/apps.json").catch(() => ({})),
   ]);
-  const [services, plugins, guide, docs] = await sdk;
-  let status = "Offline SDK",
+  const [[guide, docs], {index: services, clients: plugins, issues}] =
+    await Promise.all([sdk, apiCatalog(project)]);
+  let status = "Project providers",
     items = [],
     more = false;
   if (network) {
@@ -60,7 +60,7 @@ export async function workspaceIndex(network = "", signal) {
       status = "Live App Store";
     } catch (e) {
       signal?.throwIfAborted();
-      status = "Store unavailable · SDK only";
+      status = "Store unavailable · project providers only";
     }
   }
   const names = [
@@ -73,7 +73,6 @@ export async function workspaceIndex(network = "", signal) {
   const cards = new Map(items.map((m) => [m.account, m]));
   const lookup = (name, query = "", offset = 0) => {
     name = string(name, 56).toLowerCase().replace(/^@/, "");
-    if (name === "profile") name = "profiles";
     if (!names.includes(name)) throw Error("Account absent from the catalog.");
     const svc = at(services.accounts, name),
       plugin = at(plugins.accounts, name);
@@ -118,7 +117,7 @@ export async function workspaceIndex(network = "", signal) {
       account: name,
       listing: cards.get(name) || null,
       source: status,
-      pinnedSDK: svc?.version ?? plugin?.version ?? null,
+      handle: svc?.handle ?? plugin?.handle ?? null,
       description: string(svc?.description, 300),
       guide: at(docs, name)?.summary,
       items: found,
@@ -155,11 +154,12 @@ export async function workspaceIndex(network = "", signal) {
     return {
       status,
       matching: matches.length,
+      issues: issues.slice(0, 8),
       apps: matches.slice(offset, offset + 30).map((account) => ({
         account,
         listing: cards.get(account)?.name,
         plugin: !!at(plugins.accounts, account),
-        sdk: at(services.accounts, account)?.version,
+        handle: at(services.accounts, account)?.handle ?? at(plugins.accounts, account)?.handle,
         description: clip(
           cards.get(account)?.line ||
             at(services.accounts, account)?.description ||
@@ -174,15 +174,14 @@ export async function workspaceIndex(network = "", signal) {
       docs,
       String(name ?? "")
         .toLowerCase()
-        .replace(/^@/, "")
-        .replace(/^profile$/, "profiles"),
+        .replace(/^@/, ""),
     );
     return item
       ? {
           text: item.guide.slice(offset, offset + 5600),
           size: item.guide.length,
         }
-      : { text: "No companion guide. Use api for the SDK interface." };
+      : { text: "No companion guide. Use api to inspect the pinned provider." };
   };
   const exampleCache = new Map();
   async function example({ account, path, query, offset = 0 }) {
@@ -378,7 +377,7 @@ export function editProject(tree, edits, baseline = tree) {
     const path = safePath(edit.path);
     if (
       !textFile(path) ||
-      /^(?:sdk|deps|release\/site|generated|target|server|schema|node_modules)\/|(?:^|\/)generated\/|(?:^|\/)(?:_csp|_spa|pside\.lock|dependencies\.lock|psibase\.json|pside\.json|build-profiles\.json|credentials|secrets?)$/.test(
+      /^(?:sdk|deps|inputs|release\/site|generated|target|server|schema|node_modules)\/|(?:^|\/)generated\/|(?:^|\/)(?:_csp|_spa|pside\.lock|dependencies\.lock|psibase\.json|pside\.json|build-profiles\.json|credentials|secrets?)$/.test(
         path,
       )
     )
@@ -593,7 +592,7 @@ export function agentContext(tree, task, index, history = [], active = "") {
 Available tools:
 ${extra}
 {"tool":"example","account":"tickets"} lists source of an app listed on this network. Add "path" for contents or "query" to grep. Read-only. Offset pages supported.
-{"tool":"apps","query":"text"} lists accounts. {"tool":"api","account":"name","query":"text"} shows SDK interfaces. {"tool":"docs","account":"name"} gets SDK documentation.
+{"tool":"apps","query":"text"} lists accounts. {"tool":"api","account":"name","query":"text"} shows verified project interfaces and the provider CID. {"tool":"docs","account":"name"} gets SDK documentation.
 {"tool":"ls"} lists this project. Use rg with query, read with path and optional character offset, cat/head/tail/sed with path, line and lines.
 {"tool":"exec_command","cmd":"rg -n 'transfer|buy' -g '*.rs' | head -n 20"} inspects the snapshot. Use pwd, ls, tree, find -name, rg --files, grep, cat, nl, sed -n '1,80p', head, tail, wc -l, git status/diff/log/show/branch. No shell. Paths and workdir are relative. rg supports literal alternatives, anchors and -w. Use -F for punctuation. read_file takes path, line and lines. After build, read generated files with scope "artifacts". Use {"tool":"typecheck"} for strict TypeScript diagnostics. {"tool":"verify"} compares the last successful build to a clean rebuild, or two clean builds if needed.
 {"tool":"apply_patch","patch":"*** Begin Patch\\n*** Update File: ui/main.tsx\\n@@\\n-old line\\n+new line\\n*** End Patch"} applies exact lines atomically in the draft. Use a space for context. Add File uses + lines. Delete File and Move to are supported. Supply account for a new project. Review with git diff, test and finish.

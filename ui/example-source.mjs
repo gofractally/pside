@@ -10,8 +10,9 @@ export async function exampleSource(item, read = localInput) {
     safePath(path), await read(base + path),
   ])));
   const pin = item.source;
-  if (files.size !== item.files.length || (item.folder === "tickets" && !pin) ||
-      (pin && (!/^[0-9a-f]{40}$/.test(pin.commit) || await fingerprint(files) !== pin.fingerprint))) {
+  if (files.size !== item.files.length || !pin ||
+      (pin.commit !== undefined && !/^[0-9a-f]{40}$/.test(pin.commit)) ||
+      await fingerprint(files) !== pin.fingerprint) {
     throw Error("The cached " + item.name + " example does not match this SDK. Reinstall the SDK.");
   }
   return files;

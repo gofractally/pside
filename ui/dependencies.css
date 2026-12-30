@@ -287,3 +287,17 @@
   flex: 1;
   min-width: 90px;
 }
+#dependencies .dep-providers {
+  margin: 0 20px 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #3b4b58;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+#dependencies .dep-providers summary { cursor: pointer; }
+#dependencies .dep-providers .dep-response { padding: 0; }
+#dependencies .dep-providers .dep-muted { margin: 8px 0; }
+#dependencies .dep-providers details { margin-top: 10px; }
+#dependencies .dep-providers .dep-refs { display: grid; gap: 4px; }
+#dependencies .dep-providers input[type="url"] { min-width: 8em; flex: 1 1 14em; }

@@ -19,7 +19,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>New
       </button>
       <button
-        id="lab"
+        id="lab" hidden
         class="plain"
         title="Create a test app with a chat prompt"
       >
@@ -376,7 +376,7 @@
       <p id="verify-note"></p>
       <div id="network-fields" hidden>
         <input id="verify-network" aria-label="Network" placeholder="network.tld" />
-        <input id="verify-account" aria-label="App account or CID" placeholder="@tickets or folder CID" />
+        <input id="verify-account" aria-label="App account or CID" placeholder="@account or folder CID" />
       </div>
       <input id="verify-input" aria-label="Release ZIP" hidden type="file" accept=".zip" />
       <strong id="verify-status" role="status"></strong>
@@ -436,7 +436,7 @@
           <code id="chain-path"></code>
           <select id="chain-source" hidden aria-label="Test scenario"></select>
         </div>
-        <button id="chain-edit">Edit in Tickets</button>
+        <button id="chain-edit">Edit scenario</button>
         <button id="chain-run" class="primary" autofocus>Run tests</button>
       </div>
       <div class="chain-result-line">
@@ -463,7 +463,7 @@
         <p id="chain-empty" hidden>No steps match this filter.</p>
       </div>
       <div class="chain-command">
-        <span>Run in clpsi</span>
+        <span>Run in psidk</span>
         <code id="chain-command"></code>
       </div>
     </dialog>

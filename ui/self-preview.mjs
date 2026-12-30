@@ -103,9 +103,9 @@ function demoFiles() {
     "style.css": "h1 { color: seagreen; }",
   };
 }
-function example(files) {
+function example(files,fingerprint) {
   const paths = Object.keys(files);
-  const example = [{name:"Hello",folder:"demo",files:paths}];
+  const example = [{name:"Hello",folder:"demo",files:paths,source:{fingerprint}}];
   globalThis.fetch = async input => {
     const key = String(input).replace(/^\.\//,"");
     if(key==="examples/index.json") return Response.json(example);
@@ -347,21 +347,26 @@ async function bundleUI(app,account,modules) {
 if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
   self.onmessage=async ({data:{app,account,modules,source,schemas}})=>{
     try {
+      let fingerprint;
+      if (app==="pside") {
+        const inputs=new Map(Object.entries(demoFiles()).map(([path,text])=>[path,utf8.encode(text)]));
+        fingerprint=await (await import("./files.mjs")).fingerprint(inputs);
+      }
       self.postMessage(app==="appstore" ? await bundleStore(source,schemas)
-        : {code:await bundleUI(app,account,modules)});
+        : {code:await bundleUI(app,account,modules),fingerprint});
     }
     catch(error){self.postMessage({error:error.message});}
   };
 }
 
-function documentFor(app, assets, code, b64) {
+function documentFor(app, assets, code, b64, fingerprint) {
   const script = source => "data:text/javascript;base64," + b64(utf8.encode(source));
   const style = name => "data:text/css;base64," + b64(assets.get(name) || new Uint8Array());
   const icon = name => "data:image/svg+xml;base64," + b64(assets.get(name) || new Uint8Array());
   const policy = "default-src 'none';script-src data:;style-src data: 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none';connect-src 'none';frame-src 'none';worker-src 'none';object-src 'none'";
   const raw=decode.decode(assets.get("index.html"));
   const head = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer">';
-  const start="("+before.toString()+")("+JSON.stringify(app)+");"+(app==="pside"?"("+example.toString()+")("+JSON.stringify(demoFiles())+");":"");
+  const start="("+before.toString()+")("+JSON.stringify(app)+");"+(app==="pside"?"("+example.toString()+")("+JSON.stringify(demoFiles())+","+JSON.stringify(fingerprint)+");":"");
   if (app==="github" && assets.has("icon.svg")) {
     // React sets the image's src after mount, outside the HTML below.
     const url = icon("icon.svg");
@@ -417,7 +422,7 @@ export function selfPreview(frame, result, app, b64, error, project) {
     stop();
     if(data.error)return error(data.error);
     if(data.style)assets.set("app.css",data.style);
-    try{frame.srcdoc=documentFor(app,assets,data.code,b64);}
+    try{frame.srcdoc=documentFor(app,assets,data.code,b64,data.fingerprint);}
     catch(e){error(e.message);}
   };
   worker.onerror=()=>fail("Preview worker stopped.");

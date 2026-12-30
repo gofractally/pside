@@ -162,7 +162,8 @@ export function attachChainPanel({
         ? "Run again"
         : "Run tests";
     $("run").className = controller ? "cancel" : "primary";
-    $("edit").disabled = !!controller;
+    $("run").disabled = !source?.path;
+    $("edit").disabled = !!controller || !source?.path;
     $("source").disabled = !!controller;
     $("download").hidden = !report;
     $("result").hidden = !report?.results?.length;
@@ -188,24 +189,17 @@ export function attachChainPanel({
     $("source").hidden = next.paths.length < 2;
     $("path").hidden = !$("source").hidden;
     if (next.path) $("source").value = next.path;
-    const bundled = next.script == null;
     $("project").textContent = next.project;
-    $("path").textContent = bundled
-      ? "Bundled tests/chain.json"
-      : next.path;
-    $("edit").textContent = bundled ? "Edit in Tickets" : "Edit scenario";
-    $("command").textContent = bundled
-      ? "clpsi pside test tickets"
-      : "clpsi pside test file " + next.path;
-    if (source?.path !== next.path || source?.script !== next.script || source?.project !== next.project) {
+    $("path").textContent = next.path || "No chain scenarios";
+    $("edit").textContent = "Edit scenario";
+    $("command").textContent = next.path ? "psidk test . --suite " + next.path : "";
+    if (!next.path || source?.path !== next.path || source?.script !== next.script || source?.project !== next.project) {
       reset();
-      status(
-        bundled
-          ? "Ready to run the Tickets scenario."
-          : "Ready to run the current project’s scenario.",
-      );
+      status(next.path ? "Ready to run the current project’s scenario."
+        : "Add tests/chain.json and pin inputs/simulator in dependencies.lock.");
     }
     source = next;
+    controls();
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
   }
@@ -221,7 +215,7 @@ export function attachChainPanel({
         );
       const { runChain } = await import("./chain.mjs");
       if (job.signal.aborted) return;
-      const result = await runChain(source.script, job.signal);
+      const result = await runChain(source.script, job.signal, source.files);
       if (job.signal.aborted) return;
       const steps = result.results || [];
       const tally = counts(steps);

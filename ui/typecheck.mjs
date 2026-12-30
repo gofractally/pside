@@ -35,14 +35,15 @@ const declaration=p=>/\.d\.[cm]?ts$/.test(p);
 async function environment(project,artifacts,build) {
   let source=new Map(project);
   const manifest=projectPlan(source).manifest;
-  const app=manifest.selfHost?.app;
+  const app=projectPlan(source).app.account;
+  const recipe=source.has("pages.json") && JSON.parse(decode(source.get("pages.json")));
   const [ts,declarations]=await compiler();
   if(ts.sys)throw Error("Expected a browser-only TypeScript compiler.");
   const data=new Map(declarations), roots=[], paths={};
-  if(app==="appstore"){
+  if(recipe?.layout==="bundle"){
     const {prepareAppStoreTypes,appStoreDeclarations}=await import("./appstore-types.mjs");
     source=await prepareAppStoreTypes(source,artifacts,build);
-    for(const [name,text] of await appStoreDeclarations())data.set(name,text);
+    for(const [name,text] of await appStoreDeclarations(project))data.set(name,text);
     paths["@/*"]=["/project/ui/src/*"];
     paths["/common/common-lib.js"]=["/node_modules/@psibase/common-lib/index.d.ts"];
     paths["@shared/*"]=["/project/ui/shared/*"];
@@ -63,7 +64,7 @@ async function environment(project,artifacts,build) {
   }
   for(const path of [...source.keys()].sort()){
     if(!/\.(?:[cm]?ts|tsx|m?js|json)$/.test(path)||/(?:^|\/)node_modules\//.test(path))continue;
-    if(app==="pside"&&kit(path))continue; // independent projects with their own manifests
+    if(recipe?.sdk && kit(path))continue; // independent projects with their own manifests
     const name=projectPath(path);
     data.set(name,decode(source.get(path)));
     if(/\.(?:[cm]?ts|tsx)$/.test(path))roots.push(name);

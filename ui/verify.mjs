@@ -9,6 +9,7 @@ import { checkSDK, profile } from "./provenance.mjs";
 import { localInput } from "./project.mjs";
 import { extractSchemas, schemaNames } from "./schema.mjs";
 import { generateBindings } from "./interface-bindings.mjs";
+import { verifyPackages, providerData } from "./provider-packages.mjs";
 import { resolveInterfaces } from "./interface-project.mjs";
 import { pack, accountName } from "./interface-compat.mjs";
 import { groupLibraries, libraryPlan } from "./project-libraries.mjs";
@@ -31,6 +32,7 @@ const ordinary = new Set([
   "site/_spa",
 ]);
 const fields = new Set([
+  "validator",
   "entry",
   "name",
   "queries",
@@ -44,7 +46,6 @@ const fields = new Set([
   "cargo",
   "components",
   "implementation",
-  "selfHost",
   "typescript",
 ]);
 const schemaFiles = new Set(schemaNames);
@@ -221,11 +222,6 @@ function recipe(project) {
       !app.account.startsWith("x-"),
     "Invalid app account.",
   );
-  if (m.selfHost !== undefined) {
-    metadata(project, "release/appstore/developer.json");
-    metadata(project, "release/profile.json");
-    return m;
-  }
   checkComponents(project, m, app.account);
   check(
     m.implementation === undefined || m.cargo !== undefined,
@@ -364,12 +360,6 @@ export async function prepareDeployment(files, app) {
 }
 
 async function emit(project, manifest, log, previewCache, cache) {
-  if (manifest.selfHost !== undefined) {
-    const { buildHosted } = await import("./self-host.mjs");
-    const result = await buildHosted(project, manifest, log);
-    result.files = copyTree(result.files, false);
-    return result;
-  }
   const { build } = await import("./engine.mjs");
   const { generated: bindings, imports } = await resolveInterfaces(project);
   const libraries = await libraryPlan(project);
@@ -520,7 +510,10 @@ async function emit(project, manifest, log, previewCache, cache) {
           "/service.schema.docs.json",
       );
     if (docs) add(prefix + "service.docs.json", docs);
-    const exports = generateBindings(embedded, { vectors: true });
+    const exports = generateBindings(embedded, {
+      vectors: true,
+      bindings: account.includes("+") ? undefined : project.get("bindings.json"),
+    });
     for (const [name, data] of exports) add(prefix + safePath(name), data);
     add(
       prefix + "interface.json",
@@ -760,13 +753,9 @@ async function run(source, release, log, compareEmbedded) {
       const expected = built.files.get(path),
         actual = outputs.get(path);
       const copied = inputs.has("release/" + path) &&
-        path !== "psibase.json" && path !== "site/_csp" && path !== "site/_spa" &&
-        !(manifest.selfHost && path === "appstore/developer.json");
-      const pinned = manifest.selfHost?.app === "pside" && path.startsWith("site/sdk/") &&
-        !/^site\/sdk\/(?:test-chain\.wasm|debug-service\.wasm|(?:rust|web|cpp|cargo|self)\.lock)(?:\.br)?$/.test(path);
+        path !== "psibase.json" && path !== "site/_csp" && path !== "site/_spa";
       const kind = !expected
         ? "unknown"
-        : pinned ? "sdk"
         : !copied
           ? "generated"
           : simpleAsset(path, expected)
@@ -779,9 +768,11 @@ async function run(source, release, log, compareEmbedded) {
       report.files.push(await compare(path, kind, expected, actual, reason));
     }
     sidecars(outputs, report.files);
+    const pins = await verifyPackages(inputs);
+    report.providers = pins;
     for (const path of [...inputs.keys()].sort()) {
       const data = inputs.get(path);
-      if (!path.startsWith("release/") && opaqueInput(path, data, manifest)) {
+      if (!path.startsWith("release/") && !providerData(pins,path) && opaqueInput(path, data, manifest)) {
         report.files.push(
           await describe(
             {

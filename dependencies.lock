@@ -1,0 +1,103 @@
+{
+  "format": 1,
+  "interfaces": {},
+  "libraries": {},
+  "packages": {
+    "deps/git": {
+      "publisher": "git",
+      "handle": "bafybeiad7ihnbrcdhcgrn5gmduwannragqswj5cjmzmerhgnorht5itkhe",
+      "revision": "d920ef02fc5e7f12dc139dfc2c0028598e42b031",
+      "locations": [
+        "https://github.com/gofractally/git/tree/d920ef02fc5e7f12dc139dfc2c0028598e42b031/deps/git"
+      ]
+    },
+    "deps/github": {
+      "publisher": "github",
+      "handle": "bafybeiei7ci7dbmlpuoadzuk366rmzj7dlzlhotzw6smwvenputhrip5m4",
+      "revision": "77a0f50cefd920a284f99bdd25de20c0a803293b",
+      "locations": [
+        "https://github.com/gofractally/github/tree/77a0f50cefd920a284f99bdd25de20c0a803293b/deps/github"
+      ]
+    },
+    "deps/pside": {
+      "publisher": "pside",
+      "handle": "bafybeihniiklm3z62ndf7ks2z46ksn6k2rgkdfeueotzpwt3znmvqfsthe",
+      "revision": "5ce10cb081c4a3a43d96cb7d2e5fccd67d4070c5",
+      "locations": [
+        "https://github.com/gofractally/pside/tree/5ce10cb081c4a3a43d96cb7d2e5fccd67d4070c5/deps/pside"
+      ]
+    },
+    "inputs/test-chain-kit": {
+      "publisher": "pside",
+      "handle": "bafybeifywe7tsv2yucqdipegpgsmhyhe7347f3hwihahvj3tbqb2ygqz2y",
+      "revision": "5ce10cb081c4a3a43d96cb7d2e5fccd67d4070c5",
+      "locations": [
+        "https://github.com/gofractally/pside/tree/5ce10cb081c4a3a43d96cb7d2e5fccd67d4070c5/inputs/test-chain-kit"
+      ]
+    },
+    "libraries/ai-client-api": {
+      "publisher": "ai",
+      "handle": "bafybeicmsojqilz6cbrlsqa6at244ykomtq2o62flx5ccve7qbf3z5k5jq",
+      "revision": "d5781bd16bd83d9d8b993805e569407ffb459a9f",
+      "locations": [
+        "https://github.com/gofractally/ai/tree/d5781bd16bd83d9d8b993805e569407ffb459a9f/libraries/ai-client-api"
+      ]
+    },
+    "libraries/appstore-client-api": {
+      "publisher": "appstore",
+      "handle": "bafybeievgixshrwwnkoi5btf5hi56e5s2jbvzdxzra4g52647rwqbixpxe",
+      "revision": "9b994a3f66905a7b8a194070fe7235efde256ade",
+      "locations": [
+        "https://github.com/gofractally/appstore/tree/9b994a3f66905a7b8a194070fe7235efde256ade/libraries/appstore-client-api"
+      ]
+    },
+    "libraries/git-client-api": {
+      "publisher": "git",
+      "handle": "bafybeibymptrosgd52v7pivktw5zmxylfnvrls2os234ow6xkskqzmcasq",
+      "revision": "d920ef02fc5e7f12dc139dfc2c0028598e42b031",
+      "locations": [
+        "https://github.com/gofractally/git/tree/d920ef02fc5e7f12dc139dfc2c0028598e42b031/libraries/git-client-api"
+      ]
+    },
+    "libraries/github-client-api": {
+      "publisher": "github",
+      "handle": "bafybeicw3pagmb5blpaipp5chz2k4mto7x6dnbvxdzzryek66g2ibvw3ji",
+      "revision": "77a0f50cefd920a284f99bdd25de20c0a803293b",
+      "locations": [
+        "https://github.com/gofractally/github/tree/77a0f50cefd920a284f99bdd25de20c0a803293b/libraries/github-client-api"
+      ]
+    },
+    "libraries/ipfs-client-api": {
+      "publisher": "ipfs",
+      "handle": "bafybeieh6f4jrsdr5eihpwqtfk6nr2pmkcmjeoiog5gy2rlkf24dypb5py",
+      "revision": "438949b575db9472e9f579616d5fb5f7041c41ef",
+      "locations": [
+        "https://github.com/gofractally/ipfs/tree/438949b575db9472e9f579616d5fb5f7041c41ef/libraries/ipfs-client-api"
+      ]
+    },
+    "libraries/ipfs-core": {
+      "publisher": "ipfs",
+      "handle": "bafybeifjzj5fja2u5flx6iuqdsmr7mh57hrzajdzhzmqo52t2flwbt4ooa",
+      "revision": "438949b575db9472e9f579616d5fb5f7041c41ef",
+      "locations": [
+        "https://github.com/gofractally/ipfs/tree/438949b575db9472e9f579616d5fb5f7041c41ef/libraries/ipfs-core"
+      ]
+    },
+    "libraries/tickets-core": {
+      "publisher": "tickets",
+      "handle": "bafybeiaphrioy6bvmjp3gctwxtonbncd3n7ivjvs6ige7cta67iz7tft74",
+      "revision": "ebb5bcbdd444a6a89cde0bd347ce0282612329f3",
+      "locations": [
+        "https://github.com/gofractally/tickets/tree/ebb5bcbdd444a6a89cde0bd347ce0282612329f3/libraries/tickets-core"
+      ]
+    },
+    "libraries/xfiles-client-api": {
+      "publisher": "ipfs",
+      "handle": "bafybeiaqqeflgfathqq62daky64jnie6jnqx4xwy7hp3f3ovqsczgfedwy",
+      "revision": "438949b575db9472e9f579616d5fb5f7041c41ef",
+      "locations": [
+        "https://github.com/gofractally/ipfs/tree/438949b575db9472e9f579616d5fb5f7041c41ef/libraries/xfiles-client-api"
+      ]
+    }
+  }
+}
