@@ -36,10 +36,10 @@
     },
     "inputs/simulator": {
       "publisher": "pside",
-      "handle": "bafybeicei4xhbrnsornp3tqdllms2kyr67hjg5icgnlk4xqqpc5ojapo5i",
-      "revision": "7389ced84478b7c0f7a1d7603bec341be7085532",
+      "handle": "bafybeieva6mzre5gtieyebthfiavedo3byxrzuyoejqub2rrqpeqjls55i",
+      "revision": "bd93234606d3ee38cce69d46f3358a558d6f0563",
       "locations": [
-        "https://github.com/gofractally/pside/tree/7389ced84478b7c0f7a1d7603bec341be7085532/inputs/simulator"
+        "https://github.com/gofractally/pside/tree/bd93234606d3ee38cce69d46f3358a558d6f0563/inputs/simulator"
       ]
     },
     "libraries/tokens-client-api": {

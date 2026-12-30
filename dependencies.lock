@@ -30,9 +30,9 @@
     "inputs/test-chain-kit": {
       "publisher": "pside",
       "handle": "bafybeiho7mxuy6nfagigzrweepapgia7zhpmqbxwiq6k3pbgdiv3cdu7eu",
-      "revision": "dfa6586773533ca39f1daef1db25197d1bf94237",
+      "revision": "bd93234606d3ee38cce69d46f3358a558d6f0563",
       "locations": [
-        "https://github.com/gofractally/pside/tree/dfa6586773533ca39f1daef1db25197d1bf94237/inputs/test-chain-kit"
+        "https://github.com/gofractally/pside/tree/bd93234606d3ee38cce69d46f3358a558d6f0563/inputs/test-chain-kit"
       ]
     },
     "libraries/ai-client-api": {
