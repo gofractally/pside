@@ -1,5 +1,0 @@
-{
-  "entry": "tests/web.ts",
-  "html": "ui/index.html",
-  "cpp": "services/__MODULE__.cpp"
-}

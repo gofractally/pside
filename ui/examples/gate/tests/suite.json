@@ -1,5 +1,0 @@
-{
-  "entry": "tests/web.ts",
-  "html": "index.html",
-  "rust": "src/check.rs"
-}

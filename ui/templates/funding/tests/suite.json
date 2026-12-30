@@ -1,7 +1,0 @@
-{
-  "entry": "tests/web.ts",
-  "html": "ui/index.html",
-  "imports": {
-    "./adapter": "tests/adapter.ts"
-  }
-}

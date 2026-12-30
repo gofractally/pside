@@ -1,7 +1,0 @@
-query($before:Int!) {
-  desk(before:$before, mine:true) {
-    user
-    precision
-    receipts { id campaign donor amount }
-  }
-}

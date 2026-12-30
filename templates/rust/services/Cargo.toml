@@ -1,9 +1,0 @@
-[package]
-name = "__ACCOUNT__"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[lib]
-path = "__MODULE__.rs"
-crate-type = ["cdylib"]

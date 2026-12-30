@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "services": [
+    {
+      "account": "accounts",
+      "package": "AccountsService",
+      "version": "0.29.0",
+      "archive": "5c67c65bf54d3632d4ec7e31cf064cdf6b639232209a8ef05f6499f800a039eb",
+      "sha256": "baed055705c77d300ec9700c29d5c98235b3165686155530d26cc31757c04538",
+      "size": 293555,
+      "schema": "91b7b6e561198dc0146ef27e1fbfb3c5898e4dfe0149d26a368a170797aabae6"
+    },
+    {
+      "account": "auth-any",
+      "package": "AuthAny",
+      "version": "0.29.0",
+      "archive": "520d8fdd55770635c86ab6098aad117048fa4d215642d786f5015c90eabf375c",
+      "sha256": "e57850f4078a3c7a913b7ee78d49cc167e8f1a0ad395fafdbc6e9c688d87b897",
+      "size": 24265
+    },
+    {
+      "account": "db",
+      "package": "Db",
+      "version": "0.29.0",
+      "archive": "b4497dab1e064a58307e6787a7f65dcca2795f19779fdd7453878c5fc7cbfa07",
+      "sha256": "87436f4eeb3343d3ddd34a7bc6399f0ce4e4689518624ed2a9d2990b01d4872d",
+      "size": 89649
+    },
+    {
+      "account": "nft",
+      "package": "Nft",
+      "version": "0.29.0",
+      "archive": "1a62e5811b758e5851b06b611af666f8cfcb5c3d0b7b1fb2b5bd0920c853bc35",
+      "sha256": "8ea92db49b61f5c173c146a80fdf07db39d8d59283ebc6a32fa93d2a6e85a03f",
+      "size": 137395,
+      "schema": "cb4bab55561b34799130b0c5a7c35941d55806714268ffaf0c26d114ca20ed29"
+    },
+    {
+      "account": "tokens",
+      "package": "Tokens",
+      "version": "0.29.0",
+      "archive": "49fd0dc5de5c8c25a49b885c7b57fe91f5a66b5958795c53068a4e647d54e1f6",
+      "sha256": "34053ca92c6db95b5c140ebdf9fef6f32958c59be1699f6fd17594924156b509",
+      "size": 317883,
+      "schema": "55b958431778365bf3f894c512acb2c3521ce70d2f93710b637928a0520b3ec5"
+    },
+    {
+      "account": "terms",
+      "package": "Tokens",
+      "version": "0.29.0",
+      "archive": "49fd0dc5de5c8c25a49b885c7b57fe91f5a66b5958795c53068a4e647d54e1f6",
+      "sha256": "dade9fd9df11b53921975f8b8ed1510fbf830538af8311fed6107b6a985dd41b",
+      "size": 149827,
+      "schema": "13588139248672378e836a8938dcb46479256cafd9fbacd773cacce27272bd3d"
+    },
+    {
+      "account": "transact",
+      "package": "TransactService",
+      "version": "0.29.0",
+      "archive": "9ef41bcd22f5c27ae5d3347d32d2548190ad56634f478a5a0489e00e303bcede",
+      "sha256": "36ec35770c46b8919822a14a8e2c3bc55abf902edb9dd47283b281134f28b70a",
+      "size": 461327
+    },
+    {
+      "account": "verify-r1",
+      "package": "VerifyR1",
+      "version": "0.29.0",
+      "archive": "df4b601b96447a07537dcc556e9388e1753b5c44b55f86c29fe390c4d1338862",
+      "sha256": "21f2f0866e815b935df379e016103e086dfdf5185cf49e28cc836dbdac334fdf",
+      "size": 98005
+    },
+    {
+      "account": "tickets",
+      "package": "Tickets",
+      "source": "server/tickets.wasm",
+      "sha256": "b631690faf1c3fa83cb38fea1b8a57782edb34eb00e3e3281d4c67de1aa7eec7",
+      "size": 332499,
+      "schema": "8479a1a6982daa675e3dfd7cd7a1a9a2e1c7c91fb11495079087a18b34fb4392"
+    },
+    {
+      "account": "tickets+1",
+      "package": "Tickets",
+      "source": "server/tickets-query.wasm",
+      "sha256": "3941fc45b0da0e99c8eca3787370f3f8f8e2342ecdfe5e00cb143c6f39b12072",
+      "size": 386518
+    },
+    {
+      "account": "tickets+255",
+      "package": "Tickets",
+      "source": "server/tickets-validate.wasm",
+      "sha256": "097a42c3a1b9c7bd8e18271498ff923f29ef0050b640707a187927c5cc824b49",
+      "size": 131398
+    }
+  ]
+}

@@ -1,9 +1,0 @@
-[package]
-name = "fresh-gate"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[lib]
-path = "check.rs"
-crate-type = ["cdylib"]

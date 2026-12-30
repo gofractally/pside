@@ -1,7 +1,0 @@
-query($before:Int!, $mine:Boolean!, $id:Int!) {
-  desk(before:$before, mine:$mine, id:$id) {
-    user
-    precision
-    campaigns { id owner title goal raised closed }
-  }
-}

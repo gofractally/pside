@@ -1,0 +1,10 @@
+{
+  "source": "1e3e6fce79eb1b64c1ee342475f2fca277cf9aa2",
+  "packages": {
+    "deps/pside": "bafybeihniiklm3z62ndf7ks2z46ksn6k2rgkdfeueotzpwt3znmvqfsthe",
+    "inputs/debugger": "bafybeid2onhvnyz5ina4seqvetqjpmtrz4wslrfuovkepaszttt5rttp3i",
+    "inputs/simulator": "bafybeiee4q33chzm5pg4b6algkwuu5pcc6jfgaxrsgjd7dzeukngy3dqra",
+    "inputs/test-chain-kit": "bafybeifywe7tsv2yucqdipegpgsmhyhe7347f3hwihahvj3tbqb2ygqz2y"
+  },
+  "contracts": {}
+}
