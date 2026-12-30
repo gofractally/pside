@@ -8,6 +8,12 @@ function usesUnits(files) {
   const source=files.has('source/app.toml')
     ? new Map([...files].filter(([name])=>name.startsWith('source/')).map(([name,data])=>[name.slice(7),data]))
     : files;
+  // A release carries only a lock. Resolve provider sources after the
+  // profile has been selected, before any compilation or source planning.
+  if (source.has("pside.lock")) {
+    const lock=JSON.parse(new TextDecoder().decode(source.get("pside.lock")));
+    return lock.profile === "pside-units";
+  }
   return projectPlan(source).manifest.format === 'units-v1';
 }
 async function installed() {
@@ -31,7 +37,8 @@ export async function toolchain(files) {
     if (report.counts) {
       // Only carried inputs are static. app.toml generates the deployment
       // manifest and policy. The bundler rewrites the HTML entry.
-      const source = kit.extractSource(bundle);
+      const {workingProject}=await import('./provider-packages.mjs');
+      const source = await workingProject(kit.extractSource(bundle));
       const {app, manifest} = projectPlan(source);
       for (const file of report.files) {
         const key = app.pages?.source && file.path.startsWith('site/')

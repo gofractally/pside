@@ -14,7 +14,10 @@
       "tests/suite.json",
       "tests/test.ts",
       "tests/web.ts"
-    ]
+    ],
+    "source": {
+      "fingerprint": "637f64bc0b7836f1d4a823d98a693d66693aed34ce91a95d1dffc61dff69228f"
+    }
   },
   {
     "folder": "gate",
@@ -33,7 +36,10 @@
       "tests/suite.json",
       "tests/test.ts",
       "tests/web.ts"
-    ]
+    ],
+    "source": {
+      "fingerprint": "e4ad19a0a3af647294a08ed5db1b84e50443bfec33b4d473e1a64133474d6211"
+    }
   },
   {
     "folder": "tickets",
@@ -62,13 +68,10 @@
       "client/tickets_plugin.rs",
       "core/Cargo.toml",
       "dependencies.lock",
-      "deps/accounts/contract.json",
-      "deps/nft/contract.json",
-      "deps/tokens/contract.json",
-      "deps/transact/contract.json",
       "docs/api-reference.json",
       "docs/api-reference.md",
       "index.html",
+      "platform.lock",
       "profile.json",
       "pside.lock",
       "query-service/Cargo.toml",
@@ -119,9 +122,9 @@
       "verify/Cargo.toml"
     ],
     "source": {
+      "fingerprint": "a21325389cbbc39948f53cad6be42af7a2446cc96ed379d879c20c0613386720",
       "repository": "https://github.com/gofractally/tickets",
-      "commit": "41f4c4376f249cff57f90a0f177e0e43b0a9534b",
-      "fingerprint": "9ce54d9afc08f2703ac9d52a97bc5f19384d6174a1608313aa37b4c45224e71a"
+      "commit": "2a80df6f84bfc39992dc38ace4f55c74c42120ea"
     }
   },
   {
@@ -148,6 +151,9 @@
       "tests/suite.json",
       "tests/test.ts",
       "tests/web.ts"
-    ]
+    ],
+    "source": {
+      "fingerprint": "265cb07d5d216c0b4585aba5cf10a1b8e41faae5d66f200edafddf48cbfb7322"
+    }
   }
 ]

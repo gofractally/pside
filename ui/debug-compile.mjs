@@ -125,6 +125,7 @@ export async function compileDebug(
       const { compileCppService } = await import("./cpp-service.mjs");
       const own = generateBindings(
         metadata.get("service.schema.json"),
+        { bindings: bound.get("bindings.json") },
       );
       wasm = await compileCppService(bound, source, log, undefined, own, true);
     } else {

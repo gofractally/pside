@@ -203,6 +203,8 @@ async function compileArtifact(files, output, log, testLibrary, app = projectPla
   return compileTestWorker(project, log, testLibrary, worker.name);
 }
 export async function compileTests(project, options = {}, log = () => {}) {
+  const { verifyPackages } = await import("./provider-packages.mjs");
+  await verifyPackages(project);
   const files = new Map(project);
   const spec = JSON.parse(get(files, "tests/suite.json"));
   const {
@@ -231,9 +233,12 @@ export async function compileTests(project, options = {}, log = () => {}) {
     const service = code.find(([, suffix]) => suffix === "")?.[0];
     const query = code.find(([, suffix]) => suffix === "+1")?.[0];
     const account = deployment.account;
-    if (!service || packages.length !== 2 || packages[0] !== "Tokens" ||
-        packages[1].toLowerCase() !== account || account === "tokens")
-      throw Error("This test chain supports Tokens and the project's own service package.");
+    const fixture = JSON.parse(get(files, "inputs/test-host/fixture.json"));
+    if (!service || fixture.format !== 1 || !Array.isArray(fixture.packages) ||
+        JSON.stringify(fixture.packages) !== JSON.stringify(packages.slice(0,-1)) ||
+        packages.at(-1).toLowerCase() !== account ||
+        fixture.packages.some(p => p.toLowerCase() === account))
+      throw Error("Expected the pinned test host’s packages followed by this project’s own service.");
     rustTests = { crates, account, service, query };
     for (const library of crates) {
       const output = "rust-tests/" + library + ".wasm";
@@ -281,7 +286,7 @@ export async function compileTests(project, options = {}, log = () => {}) {
     const { app } = projectPlan(project);
     const pages = staticOutput(app,project);
     const { resolveSiteAssets } = await import("./units/network/unit-assets.mjs");
-    await resolveSiteAssets(pages);
+    await resolveSiteAssets(pages,project);
     for (const [path, bytes] of pages) {
       if (!path.startsWith("site/") || !path.endsWith(".wasm")) continue;
       const key = app.pages.source + path.slice(4);

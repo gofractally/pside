@@ -1,18 +1,17 @@
 // Mirrors the App Store bundle's two aliases and five page queries. The
 // checker reads the project's unmodified TS so positions point into the editor.
-import { bytes } from "./sdk/input.mjs";
+import { verifyPackages } from "./provider-packages.mjs";
 import { prepareQueries } from "./engine.mjs";
 
 const decode = data => new TextDecoder("utf-8",{fatal:true}).decode(data);
-let declarations;
-function profile() {
-  return declarations ??= bytes("store/declarations.json")
-    .then(data => JSON.parse(decode(data)))
-    .catch(error => { declarations = undefined; throw error; });
+async function profile(project) {
+  const pins = await verifyPackages(project);
+  if (!pins["inputs/web"]) throw Error("Missing web dependency package.");
+  return JSON.parse(decode(project.get("inputs/web/declarations.json")));
 }
 
-export async function appStoreDeclarations() {
-  return Object.entries((await profile()).declarations);
+export async function appStoreDeclarations(project) {
+  return Object.entries((await profile(project)).declarations);
 }
 
 export async function prepareAppStoreTypes(project, artifacts, build) {
@@ -25,7 +24,7 @@ export async function prepareAppStoreTypes(project, artifacts, build) {
   const sdl = "schema/live.graphql";
   // Build and Verify use schemas from the just-compiled plugin. A standalone
   // check may compile the plugin first. For editing before a build, prepare
-  // queries against the SDK's pinned App Store interface without invoking Rust.
+  // queries against the project's pinned declarations without invoking Rust.
   if ((!artifacts?.has(schema) || !artifacts.has(sdl)) && build)
     artifacts = (await build()).files;
   if (artifacts) {
@@ -34,7 +33,7 @@ export async function prepareAppStoreTypes(project, artifacts, build) {
       source.set(path,artifacts.get(path));
     }
   } else {
-    const hints = await profile();
+    const hints = await profile(project);
     source.set(schema,Uint8Array.from(atob(hints.schema),ch => ch.charCodeAt(0)));
     source.set(sdl,new TextEncoder().encode(hints.sdl));
   }

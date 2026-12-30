@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 // Stage the compiled project as raw bytes outside the bounded script buffer.
 // Boot consumes a staged app/query pair or the complete Tickets trio once.
 // A new pair may never replace an existing service or local identity.
-const PROJECT: [&str; 3] = ["tickets", "tickets+1", "tickets+255"];
+use kit::PROJECT;
 const MAX_MODULE: usize = 8 << 20;
 type Slots = [Vec<u8>; 3];
 thread_local! {
@@ -259,10 +259,18 @@ impl Session {
     ) -> R<(Self, Value)> {
         let (reference, mut manifest, mut state) = baseline()?;
         let project = project_modules(app.as_deref(), services, &mut manifest)?;
-        if let Some((_, module)) = project.iter().find(|(name,_)| name == "tickets+255") {
-            let mut row = checker_row(&state)?;
-            row.codeHash = sha256(&psibase::code_not_compressed(module));
-            state.rows.insert((2,psio::to_key(&psibase::code_key(row.codeNum))), to_pssz(&row));
+        let vm = Runtime::live(&project, app.is_none())?;
+        for (name, _) in &project {
+            let account = Account::from_exact(name).map_err(err)?;
+            let Some(hash) = vm.verifier_hash(account) else {
+                continue;
+            };
+            let mut row = checker_row(&state, account)?;
+            row.codeHash = hash;
+            state.rows.insert(
+                (2, psio::to_key(&psibase::code_key(row.codeNum))),
+                to_pssz(&row),
+            );
         }
         if seed && app.is_some() {
             return Err("Sample events are available only in Tickets".into());
@@ -271,7 +279,7 @@ impl Session {
             return Err("Test clock outside supported range".into());
         }
         let mut sess = Self {
-            vm: Runtime::live(&project, app.is_none())?,
+            vm,
             app,
             state,
             block: reference.block - 1,
@@ -400,7 +408,7 @@ impl Session {
             flags: 0,
             refBlockIndex: psibase::recent_block_slots(head.header.blockNum).0,
             claimBudget: psibase::claim_gas::budget(
-                psibase::claim_gas::DEFAULT_PAIR,
+                claim_gas_pair(&fork, head)?,
                 &vec![100_000_000; evidence.len()],
             )
             .ok_or("Admission proofs exceed the test chain claim limit")?,
@@ -408,12 +416,15 @@ impl Session {
         let mut claims = vec![];
         let mut proofs = vec![];
         for ev in evidence {
-            if ev.service != "tickets+255" || self.app.is_some() {
+            let account = Account::from_exact(&ev.service).map_err(err)?;
+            if self.app.is_some()
+                || !PROJECT.contains(&ev.service.as_str())
+                || self.vm.verifier_hash(account).is_none()
+            {
                 return Err("Unsupported evidence service".into());
             }
-            let id = psibase::code_id(&checker_row(&fork)?.codeHash);
             claims.push(Claim {
-                service: Account::new(u64::from_le_bytes(id)),
+                verifier: checker_row(&fork, account)?.codeHash,
                 rawData: hex(&ev.claim).map_err(err)?,
             });
             proofs.push(hex(&ev.proof).map_err(err)?);

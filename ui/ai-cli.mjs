@@ -22,7 +22,7 @@ import {
 import { chainTools } from "./ai-tools.mjs";
 import { nodeChain, spawnDebugWorker } from "./ai-chain-node.mjs";
 import { createDebugger } from "./debug.mjs";
-import { testFunding } from "./test-funding.mjs";
+
 import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { createAiRelay } from "./ai-relay.mjs";
@@ -178,32 +178,9 @@ export async function main(argv) {
       const built = await tools.buildWithArtifacts(tree, log, undefined, {
         sdk,
       });
-      const service =
-        tree.has("app.toml") &&
-        projectPlan(tree).manifest.cargo ===
-          "funding-v1" &&
-        built.files.has("server/give.wasm")
-          ? await testFunding(built.files, log)
-          : null;
       const report = {
         ok: true,
-        message:
-          "Built " +
-          built.files.size +
-          " files" +
-          (service
-            ? " · " +
-              service.checks +
-              " service checks, " +
-              service.refused +
-              " refusals"
-            : "") +
-          ". Run the UI scenario in PsiDE. " +
-          compileScope(tree, built.files),
-        efficiency: service?.efficiency,
-        checks: service?.checks,
-        refused: service?.refused,
-        balances: service?.balances,
+        message: "Built " + built.files.size + " files. Run the project tests in PsiDE. " + compileScope(tree, built.files),
       };
       // Only the in-process tool loop can inspect build files. Keep the CLI
       // report compact even when a Wasm service was generated.
@@ -318,7 +295,7 @@ export async function main(argv) {
         { git },
       ),
     );
-  const index = await workspaceIndex(v.network, signal);
+  const index = await workspaceIndex(v.network, signal, project);
   index.git = git;
   if (v.tool === "example") return output(await index.example(v));
   if (v.tool === "skill") return console.log(index.guide);

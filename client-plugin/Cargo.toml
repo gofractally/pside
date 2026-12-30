@@ -11,15 +11,15 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
-ai-client-api = "0.29.0"
-git-client-api = "0.29.0"
-github-client-api = "0.29.0"
+ai-client-api = { path = "../libraries/ai-client-api" }
+git-client-api = { path = "../libraries/git-client-api" }
+github-client-api = { path = "../libraries/github-client-api" }
 psio.workspace = true
 psibase.workspace = true
 serde_json.workspace = true
 psibase_client_plugin = { workspace = true }
-appstore-client-api = "0.29.0"
-ipfs-client-api = "0.29.0"
-ipfs-core = "0.29.0"
+appstore-client-api = { path = "../libraries/appstore-client-api" }
+ipfs-client-api = { path = "../libraries/ipfs-client-api" }
+ipfs-core = { path = "../libraries/ipfs-core" }
 zip = { version = "9.0", default-features = false }
 pside-test-chain = { path = "../test-chain" }

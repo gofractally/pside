@@ -602,8 +602,8 @@ export function attachAssistant({ snapshot, openCopy }) {
       const network = location.hostname.startsWith("pside.")
         ? location.protocol + "//" + location.host.slice(6)
         : "";
-      say("Reading the SDK and network catalog…");
-      const index = await workspaceIndex(network, signal);
+      say("Reading project providers and network listings…");
+      const index = await workspaceIndex(network, signal, draft);
       if (!current()) return;
       git ??= draftGit(base, state.repo);
       index.git = git;

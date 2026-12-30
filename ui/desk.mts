@@ -6,7 +6,9 @@ import { browserThreads } from "./browser-threads.mjs";
 import { attachDebugger } from "./debug-panel.mjs";
 import { attachCapture } from "./ai-capture.mjs";
 import { attachAssistant } from "./ai-panel.mjs";
-import { showDependencies } from "./dependencies.mjs";
+import { missingExports, showDependencies } from "./dependencies.mjs";
+import { openProviders } from "./provider-cache.mjs";
+import { thinProject, packageEntries } from "./provider-packages.mjs";
 import {
   apiCatalog,
   showApi,
@@ -58,9 +60,9 @@ interface Sync {signal: AbortSignal; revision: number; files: Tree; before?: Rem
 interface Opening {name:string; owner?:string|null; signal?:AbortSignal}
 interface Imported {gitRepo:Repo; link?:Remote}
 interface Stored {files?:Tree; repo?:Repo; version?:string}
-interface Build {selfHost?:string;checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
+interface Build {fixture?:{passes?:boolean};selfHost?:string;checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
 interface Dependency {name:string; methods?:string[]; sources?:string[]; reason?:string}
-interface Example {name:string; folder:string; files:string[]; source?: { repository:string; commit:string; fingerprint:string }}
+interface Example {name:string; folder:string; files:string[]; source?: { repository?:string; commit?:string; fingerprint:string }}
 type FileItem = { path:string; name:string; role?:string; generated?:boolean; target?:boolean };
 type Controls = Record<"tests" | "mobile-tests" | "test-close" | "test-stop" | "test-run", HTMLButtonElement> &
   Record<"test-center", HTMLDialogElement> &
@@ -134,6 +136,38 @@ let files: Tree = new Map(),
   pending = false,
   loading = 0,
   saveJob: number | undefined;
+// Keep a read-only, in-memory dependency view. Save only project-owned
+// files, even while a lock is being edited and temporarily invalid. Use
+// mounts from the last verified resolution, never newly typed mount names.
+let providerRoots: string[] = [];
+let providerLocks = new Map<string,Uint8Array>();
+function isProvider(path: string) {
+  return providerRoots.some(prefix => path.startsWith(prefix));
+}
+function sourceCopy(): Tree {
+  return new Map([...files].filter(([path]) => !isProvider(path)));
+}
+function noteProviders() {
+  providerRoots = packageEntries(files).map(([path]) => path + "/");
+  providerLocks = new Map([...files].filter(([path]) =>
+    /(^|\/)dependencies\.lock$/.test(path) && !isProvider(path)));
+}
+async function refreshProviders() {
+  const local = sourceCopy();
+  const locks = [...local.keys()].filter(path => /(^|\/)dependencies\.lock$/.test(path));
+  if (locks.length === providerLocks.size &&
+      locks.every(key => providerLocks.get(key) === local.get(key)) && !missingExports(files).size) return true;
+  const start = revision;
+  const resolved: Tree = await openProviders(local);
+  if (start !== revision) return false;
+  const reread = !generatedPath && (isProvider(active) || files.get(active) !== resolved.get(active));
+  files = resolved;
+  noteProviders();
+  if (reread || (!generatedPath && isProvider(active)))
+    openFile(files.has(active) ? active : "app.toml", false);
+  tree();
+  return true;
+}
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open("pside-sources", 1);
   request.onupgradeneeded = () => request.result.createObjectStore("projects");
@@ -191,15 +225,16 @@ async function refreshBranch() {
   const current = repo,
     at = revision;
   if (!current) return branch(true);
-  const id = await workingTreeId(current,files);
+  const id = await workingTreeId(current,sourceCopy());
   if (at === revision && current === repo) branch(id !== current.tree);
 }
 // The active head can stay the same through a checkout or fetch. Compare the
 // repository generation as well before updating objects, refs and working files.
 // A second tab can never silently replace this project's commit history.
 async function saveCommit(key: string, next: Repo, previous: Repo | null | undefined, copy: Tree, sync?: Sync, opening?: Opening) {
-  const db = await database;
   const editing = workspace === key, write = crypto.randomUUID(), currentRevision = revision;
+  const saved: Tree = thinProject(await openProviders(copy));
+  const db = await database;
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("projects", "readwrite"),
       store = tx.objectStore("projects");
@@ -225,7 +260,7 @@ async function saveCommit(key: string, next: Repo, previous: Repo | null | undef
       // A new GitHub checkout, its history and its name become visible together.
       if (opening) store.put({ ...names?.result, [key]: opening.name }, listKey(opening.owner));
       store.put(write, generationKey(key));
-      store.put(copy, key);
+      store.put(saved, key);
       if (sync?.after) store.put(sync.after, remoteKey(key, sync.after.localBranch));
       writeRepo(store, repoKey(key), {...next,writeID:write}, prior.result);
     };
@@ -278,6 +313,8 @@ async function rememberRemote(key: string, before: Remote|undefined, next?: Remo
 async function addWorkspace(name: string, copy: Tree, imported?: Imported, signal?: AbortSignal, owner?: string|null) {
   const id = (owner ? privatePrefix + owner + ":" : "user-") + crypto.randomUUID();
   const opening = imported?.gitRepo && {name, signal, owner};
+  copy = thinProject(await openProviders(copy));
+  signal?.throwIfAborted();
   checkOwner(id);
   if (imported?.gitRepo) {
     await saveCommit(id, imported.gitRepo, undefined, copy, undefined, opening);
@@ -296,7 +333,7 @@ $("starter-type").onchange = () => {
       ? "React with TypeScript and CSS."
       : type === "rust"
         ? "React with a standalone Rust Wasm module. Uses the Rust SDK."
-        : "React with a freestanding C++20 Wasm module. Use Tickets for a C++23 Psibase service with Boost.";
+        : "React with a freestanding C++20 Wasm module. C++23 services support Boost.";
 };
 $("new-project").onclick = () => {
   $("starter-type").dispatchEvent(new Event("change"));
@@ -377,7 +414,7 @@ function drawHistory() {
     $("commits").append(row);
   }
 }
-const currentGit=()=>({key:workspace,files,repo,revision});
+const currentGit=()=>({key:workspace,files:sourceCopy(),repo,revision});
 async function checkLocal(local: Local,signal: AbortSignal){
  signal.throwIfAborted();
  if(!sameRepo(await stored(repoKey(local.key)),local.repo)||workspace!==local.key||repo!==local.repo||revision!==local.revision)throw Error("The repository changed. Reopen Git history.");
@@ -466,7 +503,7 @@ $("commit").onsubmit = async (e) => {
   const at = revision,
     key = workspace,
     previous = repo,
-    copy = new Map(files);
+    copy = sourceCopy();
   try {
     const next = await commit(
       copy,
@@ -510,7 +547,7 @@ $("receipt").onclick = async () => {
     if (!repo || !built?.sdk || built.tree !== repo.tree)
       throw Error("Commit changes and build the locked project first.");
     const obj = await record(
-      new Map(files),
+      sourceCopy(),
       built,
       repo.head,
       repo.tree,
@@ -530,7 +567,7 @@ function save() {
   if (!key) return true;
   clearTimeout(saveJob);saveJob=undefined;
   if (savedRevision === n) return true;
-  const copy = new Map(files), write=crypto.randomUUID();
+  const copy = sourceCopy(), write=crypto.randomUUID();
   $("saved").textContent = "Saving…";
   // A delayed editor save must not undo a branch switch in another tab.
   return database.then(db=>new Promise<void>((resolve,reject)=>{
@@ -875,8 +912,7 @@ function highlightFile(reveal = false) {
     }
   }
 }
-let dependency:string|null,
-  catalog = { index: {}, clients: {} };
+let dependency:string|null;
 const reference = $("account-api");
 function closeAccountApi() {
   if (!dependency) return;
@@ -886,20 +922,54 @@ function closeAccountApi() {
   reference.parentElement!.classList.remove("show-api");
   highlightFile();
 }
-function dependencyPicker() {
+async function dependencyPicker() {
+  // A manual lock edit or a cache import in a second tab may have changed
+  // which providers are available since the project was first opened.
+  try { if (!await refreshProviders()) return; }
+  catch (error) { say(messageOf(error)); return; }
+  const start = revision;
+  const [catalog, policy] = await Promise.all([
+    apiCatalog(files),
+    location.hostname === "127.0.0.1"
+      ? fetch("./provider-policy.json", { credentials: "omit", redirect: "error", cache: "no-store" })
+        .then(r => r.ok ? r.json() : null).catch(() => null)
+      : null,
+  ]);
+  if (start !== revision) return;
+  let unresolved = false;
+  try { unresolved = missingExports(files).size > 0; }
+  catch { /* The dialog shows malformed locks. */ }
+  if (!unresolved) for (const issue of catalog.issues) say(issue);
   const parts = projectInfo(files).parts;
   const lookup = (name: string) =>
     linkedAccounts(files, parts, catalog.index).find((d) => d.name === name);
   showDependencies({
     files,
     parts,
-    current: (snapshot?: Tree) => snapshot === files,
+    current: (snapshot?: Tree) => snapshot === files && revision === start,
     network: bridge.network,
+    policy,
     ...catalog,
     inspect(name: string) {
       openApi(lookup(name) || { name, methods: [], sources: [] });
     },
-    changed(path: string, name: string) {
+    async changed(path: string, name?: string) {
+      noteProviders();
+      if (!name) {
+        invalidate();
+        tree();
+        try {
+          projectPlan(files);
+          status("Ready");
+          box("Ready", "Build to run a sandboxed preview.");
+        } catch (error) {
+          box("Check the project", messageOf(error));
+        }
+        const at = revision;
+        if (await save() && revision === at)
+          say("Verified and saved locked provider exports for offline builds.");
+        return;
+      }
       const row = lookup(name);
       invalidate();
       if (active === path || !row || !files.has(active) || active.startsWith("deps/")) openFile(path);
@@ -912,9 +982,13 @@ function dependencyPicker() {
     },
   });
 }
-function openApi(row: Dependency, service?: unknown) {
+async function openApi(row: Dependency, service?: unknown) {
   if (generatedPath) openFile(active, false);
   dependency = row.name;
+  const start = revision;
+  const catalog = service ? null : await apiCatalog(files);
+  if (start !== revision || dependency !== row.name) return;
+  for (const issue of catalog?.issues ?? []) say(issue);
   showApi({
     panel: reference,
     row,
@@ -965,8 +1039,10 @@ function openFile(path: string, switchPane = true, generated = false, at = 0) {
   $("filename").title = path || "";
   $("badge").textContent = path ? language(path) : "";
   $("badge").className = "type " + ext(path || "");
-  $("read-only").hidden = !generated;
-  edit.readOnly = generated || !path || !textFile(path);
+  const protectedPath = generated || isProvider(path);
+  $("read-only").hidden = !protectedPath;
+  $("read-only").textContent = generated ? "Generated" : "Pinned dependency";
+  edit.readOnly = protectedPath || !path || !textFile(path);
   edit.value = !path
     ? "Choose a file or create one."
     : textFile(path)
@@ -986,7 +1062,7 @@ function openFile(path: string, switchPane = true, generated = false, at = 0) {
       })
       .catch((error) => say(messageOf(error)));
   }
-  $("rename").disabled = $("remove").disabled = !path || generated;
+  $("rename").disabled = $("remove").disabled = !path || protectedPath;
   edit.scrollTop = edit.scrollLeft = 0;
   edit.setSelectionRange(at, at);
   openEditor();
@@ -1003,6 +1079,10 @@ const intelligence = attachIntelliSense({
   replace(changes, offset) {
     // The controller validates every span and the editor revision before
     // applying a single local rename. Save through the normal project path.
+    if ([...changes.keys()].some(isProvider)) {
+      say("A pinned dependency is read only. Update it in its provider project.");
+      return;
+    }
     for (const [path, value] of changes) files.set(path, new Uint8Array(value));
     invalidate();
     openFile(active, true, false, offset);
@@ -1096,7 +1176,7 @@ function tree(reveal = false) {
   const content = document.createDocumentFragment();
   if (view === "files") sourceTree(content);
   else {
-    const groups: [string,(FileItem & Dependency)[]][] = applicationGroups(files, built?.files, info, catalog.index);
+    const groups: [string,(FileItem & Dependency)[]][] = applicationGroups(files, built?.files, info, {});
     // Keep linked accounts in sight with the services that call them.
     const rank = ([name]: [string,unknown]) =>
       name === "Services" ? 0 : name === "Dependencies" ? 1 : 2;
@@ -1114,7 +1194,7 @@ function tree(reveal = false) {
         const add = node("button", "+ Add dependency", "add-dependency");
         add.id = "add-dependency";
         add.title =
-          "Browse SDK accounts and manage this project’s dependencies";
+          "Review provider exports and manage this project’s dependencies";
         add.onclick = dependencyPicker;
         group.append(add);
       } else if (!rows.length)
@@ -1194,7 +1274,7 @@ function sourceTree(root: DocumentFragment) {
   }
 }
 function change(action: string) {
-  if ((!active || generatedPath) && action !== "add") return;
+  if ((!active || generatedPath || isProvider(active)) && action !== "add") return;
   try {
     let path;
     if (action === "delete") {
@@ -1212,6 +1292,7 @@ function change(action: string) {
       );
       if (!path || path === active) return;
       safePath(path);
+      if (isProvider(path)) throw Error("Choose a path outside the read-only dependencies.");
       if (files.has(path)) throw Error("A file with that name already exists.");
       files.set(path, action === "add" ? encode("") : files.get(active)!);
       if (action === "rename") files.delete(active);
@@ -1357,7 +1438,7 @@ $("test-run").onclick = async () => {
   if (testJob) return;
   const job = testJob = new AbortController();
   const {signal} = job;
-  const source = new Map(files), release = built;
+  const release = built;
   const manifest = "tests/suite.json";
   let entry = manifest;
   $("test-run").disabled = true;
@@ -1365,6 +1446,8 @@ $("test-run").onclick = async () => {
   testChecks.replaceChildren();
   testStatus("Loading tests…", "running");
   try {
+    if (!await refreshProviders()) return;
+    const source = new Map(files);
     const module = "./test-runner.mjs";
     const runtime: TestRuntime = await import(module);
     signal.throwIfAborted();
@@ -1378,7 +1461,7 @@ $("test-run").onclick = async () => {
       if (typeof suite.entry === "string" && source.has(suite.entry)) entry = suite.entry;
       // Match the worker's source tree before reusing any successful build.
       // Pass only requested outputs. The test compiler builds missing ones.
-      if (release && suite.artifacts?.length && await treeId(source) === release.tree)
+      if (release && suite.artifacts?.length && await treeId(thinProject(source)) === release.tree)
         for (const path of suite.artifacts) {
           const bytes = release.files.get(path);
           if (bytes) artifacts.set(path, bytes);
@@ -1431,9 +1514,11 @@ const showChain = attachChainPanel({
       "test/chain.json",
       ...paths,
     ].find((name) => paths.includes(name));
-    return path
-      ? { project: projectName(), path, paths, script: text(files.get(path)) }
-      : { project: "Tickets", script: null, paths: [] };
+    return {
+      project: projectName(), path, paths,
+      script: path ? text(files.get(path)) : null,
+      files: new Map(files),
+    };
   },
   async editScenario(chainPath = primaryScript) {
     // Returning from a failed check should preserve the caret and Vim undo.
@@ -1441,24 +1526,13 @@ const showChain = attachChainPanel({
       pane("code");
       return;
     }
-    if (!files.has(chainPath) && workspace !== "tickets")
-      await activate("tickets");
     if (
       !files.has(chainPath) &&
       chainPath === primaryScript &&
       files.has("test/chain.json")
     )
       chainPath = "test/chain.json";
-    // Old local copies of Tickets predate the scenario. Add only this file
-    // and preserve all the user's other edits, Git history and SDK locks.
-    if (!files.has(chainPath)) {
-      const scenario = await localInput("examples/tickets/" + chainPath);
-      if (workspace !== "tickets")
-        throw Error("Open Tickets to edit the test.");
-      files.set(chainPath, scenario);
-      invalidate();
-      schedule();
-    }
+    if (!files.has(chainPath)) throw Error("Add a chain scenario to this project's tests folder first.");
     active = chainPath;
     tree();
     openFile(chainPath);
@@ -1544,11 +1618,10 @@ for (const id of ["try-sample", "use-reply"])
 function present(result: Build, test = false) {
   stopCheck();
   const profile = files.has("app.toml") && projectPlan(files).manifest.cargo;
-  const native = profile === "service-v1" ||
-    (profile === "funding-v1" && files.has("tests/home.json"));
-  const home = native || result.account === "tickets";
+  const native = profile === "service-v1";
+  const home = !!result.fixture?.passes || (native && !!testInput("home.json"));
   const steps = testInput(home ? "home.json" : "ui.json");
-  $("ui-test").hidden = !native && !steps;
+  $("ui-test").hidden = !home && !steps;
   $("ui-test").title = steps
     ? "Run this project's UI checks"
     : "Open interactive testing";
@@ -1563,7 +1636,9 @@ function present(result: Build, test = false) {
   const frame = node("iframe", "");
   frame.setAttribute("sandbox", "allow-scripts allow-forms");
   frame.title = "App preview";
-  const recipe = result.selfHost ?? (files.has("app.toml") && projectPlan(files).manifest.selfHost?.app);
+  // The build has already validated pages.json. Its preview runs in the
+  // opaque UI sandbox and cannot load the app's real host or credentials.
+  const recipe = result.selfHost ?? (files.has("pages.json") ? result.account : undefined);
   if (recipe) {
     const fail = (message: string) => { box("Preview unavailable", message); say("Preview  " + message); };
     $("ui-test").hidden = true;
@@ -1585,11 +1660,34 @@ function present(result: Build, test = false) {
     }),
   );
 }
-function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
+function needsProviders(build = false) {
+  let count;
+  try { count = missingExports(files).size; }
+  catch { return false; } // The compiler reports malformed locks separately.
+  if (!count) return false;
+  const detail = "Open Dependencies to fetch " + count +
+    (count === 1 ? " locked provider export" : " locked provider exports") +
+    " before building.";
+  say(detail);
+  if (build) status("Needs dependencies");
+  box("Missing dependencies", detail);
+  const fetch = node("button", "Open Dependencies");
+  fetch.onclick = dependencyPicker;
+  $("frame").querySelector(".message")!.append(fetch);
+  return true;
+}
+async function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
+  try { if (!await refreshProviders()) return; }
+  catch (error) {
+    status("Needs dependencies");
+    say(messageOf(error));
+    box("Check dependencies", messageOf(error));
+    return;
+  }
   if (show) debugPanel.close();
   stopCheck();
   $("ui-test").hidden = true;
-  if (pending) return;
+  if (pending || needsProviders(true)) return;
   if (generatedPath) openFile(active, false);
   const seq = ++job,
     at = revision;
@@ -1674,15 +1772,15 @@ function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
       r.files.size +
       " files  ·  " +
       size(byteCount(r.files));
-    if (r.account === "tickets")
-      say("Home  Testing three locally built services and the rebuilt Tickets client · " +
+    if (r.fixture?.passes || testInput("home.json"))
+      say("Home  Testing @" + r.account + " · " +
         (projectInfo(files).service?.language === "cpp" ? "C++" : "Rust") + " ledger.");
     present(r);
     if (show) pane("preview");
     ready?.();
   };
   if(checked)runner.dispatchEvent(new MessageEvent("message",{data:{seq,result:checked}}));
-  else runner.postMessage({ seq, files, ...options, runServiceChecks: !files.has("tests/home.json"), buildThreads: buildThreads() });
+  else runner.postMessage({ seq, files, ...options, runServiceChecks: !testInput("home.json"), buildThreads: buildThreads() });
 }
 $("build").onclick = () => run();
 $("rerun").onclick = () => built && present(built);
@@ -1707,8 +1805,13 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   const item = examples.find((p) => p.folder === key);
   let data = sourceFiles || (!reset && state.files);
   const pristine = !data;
-  if (!data) data = await exampleSource(item);
+  if (!data)
+    data = key === starter && !item
+      ? await createProject("myapp", "react")
+      : await exampleSource(item);
   const gitRepo = state.repo;
+  const resolved: Tree = await openProviders(data);
+  const migrate = !updatedRepo && !pristine && state.files && thinProject(data).size !== data.size;
   // Only a fresh open or an explicit Restore reads the SDK snapshot.
   // Local files and Git history belong to the user, including across SDK upgrades.
   if (turn !== loading) return;
@@ -1721,26 +1824,27 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
 
   workspace = key;
   fileGeneration = state.version;
-  files = data;
+  files = resolved;
+  noteProviders();
   generatedPath = null;
   invalidate();
   select.value = key;
   $("restore").hidden = !item;
   document.title = projectName() + " · PsiDE";
-  $("saved").textContent = pristine ? "Example" : "Local copy";
-  $("saved").title = pristine && item?.source ? item.source.repository + "/commit/" + item.source.commit : "";
+  $("saved").textContent = pristine ? (item ? "Example" : "Starter") : "Local copy";
+  $("saved").title = pristine && item?.source?.repository && item.source.commit ? item.source.repository + "/commit/" + item.source.commit : "";
   $("log").textContent = "";
   say("Opened  " + projectName() + " · " + files.size + " files");
-  if (pristine && item?.source)
+  if (pristine && item?.source?.repository && item.source.commit)
     say("Source  " + item.source.repository + " · " + item.source.commit + " · verified offline");
   status("Ready");
   const { entry } = projectInfo(files);
   active = files.has(entry) ? entry : files.keys().next().value;
   tree();
   openFile(active);
-  box("Ready", "Build to run a sandboxed preview.");
+  if (!needsProviders()) box("Ready", "Build to run a sandboxed preview.");
   const opened = revision;
-  if (!updatedRepo && reset) await save();
+  if (!updatedRepo && (reset || migrate)) await save();
   else savedRevision = revision;
   await refreshBranch();
   if (turn !== loading || key !== workspace) return;
@@ -1751,8 +1855,7 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   await stored(lastKey(owner), recent).catch(() => {});
   if (!ownerOf(key) && currentOwner()) await stored("lastProject", recent).catch(() => {});
   if (deferBuild || updatedRepo || turn !== loading || revision !== opened) return;
-  if (pristine && item?.folder === "headcount") run(false);
-  if (item?.folder === "tickets") run(false);
+  if (pristine && key === starter && !item) run(false);
 }
 $("restore").onclick = () => {
   if (confirm("Replace local changes with the original example?"))
@@ -1833,7 +1936,7 @@ function downloadBlob(blob: Blob, name: string) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-$("save").onclick = () => download(files, projectName() + "-source");
+$("save").onclick = () => download(sourceCopy(), projectName() + "-source");
 $("export").onclick = () =>
   built && download(built.files, built.account + "-" + built.hash.slice(0, 12));
 document.onkeydown = (e) => {
@@ -1945,7 +2048,10 @@ updateDeployment = deployment({
     if (path) openFile(path);
   },
 });
+const starter = "starter";
 const examples: Example[] = await fetch("./examples/index.json").then((r) => r.json());
+$("lab").hidden = !examples.some(item => item.folder === "oneseat");
+if (!examples.length) select.add(new Option("My App · React starter", starter));
 for (const e of examples) select.add(new Option(e.name, e.folder));
 for (const [key, name] of Object.entries(
   (await stored("names").catch(() => null)) || {},
@@ -1961,7 +2067,6 @@ if (
 )
   select.value = recent;
 select.onchange = () => activate(select.value).catch((e) => say(e.message));
-catalog = await apiCatalog();
 const exploreOnOpen = new URLSearchParams(location.search).has("explore");
 await activate(select.value, undefined, false, undefined, exploreOnOpen);
 attachDeveloper({ network: () => bridge.network, open: addWorkspace });

@@ -8,7 +8,6 @@ const readJson = (b) =>
   JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(b));
 export function profile(files) {
   const m = projectPlan(files).manifest;
-  if (m.selfHost !== undefined) return "self";
   if (m.cargo !== undefined) return "cargo";
   if (m.rust && m.cpp) throw Error("Use one module language per project.");
   return m.rust ? "rust" : m.cpp ? "cpp" : "web";
@@ -42,17 +41,16 @@ export async function checkSDK(files, read = localInput) {
     throw Error(
       "The SDK differs from pside.lock. Restore the pinned inputs before release.",
     );
-  if (kind === "self" && !inputs.includes("sdk/cargo/app-rust.json"))
-    throw Error("This SDK lacks the platform libraries for this self-build. Select a matching platform SDK.");
   return actual.sdk;
 }
 export async function record(files, result, commit, tree, sdk) {
+  const {thinProject} = await import("./provider-packages.mjs");
   if (!/^[a-f0-9]{40}$/.test(commit) || !/^[a-f0-9]{40}$/.test(tree))
     throw Error("A full Git commit and tree ID are required.");
   return {
     format: 1,
     account: result.account,
-    source: { git: "sha1", commit, tree, files: await fingerprint(files) },
+    source: { git: "sha1", commit, tree, files: await fingerprint(thinProject(files)) },
     profile: profile(files),
     sdk,
     release: await fingerprint(result.files),

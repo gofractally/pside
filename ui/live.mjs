@@ -18,7 +18,7 @@ import {
 } from "./sdk/live-host.mjs";
 import { isAccountName } from "./sdk/account-codec.mjs";
 import { createRuntime } from "./chain-runtime.mjs";
-import { bytes } from "./sdk/input.mjs";
+import { fixtureOptions, simulator } from "./provider-packages.mjs";
 
 const decode = (b) => new TextDecoder().decode(b);
 const encode = (t) => new TextEncoder().encode(t);
@@ -32,16 +32,22 @@ const door = (type) =>
       : "/graphql";
 const human = (e) => String(e?.message || e);
 const supported = ["alice", "bob", "carol", "door", "other"];
-const pinned = ["supervisor", "tokens", "nft"];
+
 
 export async function createLab(
   post,
   plugin,
   seed = true,
   services,
-  account = "tickets",
+  account,
   observer,
+  source,
 ) {
+  const bytes = await simulator(source);
+  const lock = JSON.parse(decode(await bytes("live.lock")));
+  const pinned = Object.keys(lock);
+  if (!Object.hasOwn(lock,"supervisor") || pinned.some(name => !isAccountName(name)))
+    throw Error("Invalid sandbox plugin list.");
   // Only the application channel can use a project plugin. The runtime checks
   // the account again against the services and accounts in its own ledger.
   if (
@@ -52,28 +58,19 @@ export async function createLab(
     throw Error("Invalid or reserved test app account.");
   if (!(plugin instanceof Uint8Array) || !plugin.length)
     throw Error("Missing client/client-plugin.wasm");
-  const tickets = account === "tickets";
+  const fixture = fixtureOptions(source);
   const names = [account, account + "+1"];
-  if (tickets) names.push("tickets+255");
-  if (
-    (!tickets || services !== undefined) &&
-    (!services ||
-      Object.keys(services).length !== names.length ||
-      names.some((name) => !Object.hasOwn(services, name)))
-  )
-    throw Error(
-      tickets
-        ? "Rebuild all three Tickets services to use the preview."
-        : "Rebuild both " +
-            account +
-            " and " +
-            account +
-            "+1 to use the preview.",
-    );
-  const [run, lock] = await Promise.all([
-    createRuntime(bytes, observer?.service),
-    bytes("live.lock").then((b) => JSON.parse(decode(b))),
-  ]);
+  if (services?.[account+"+255"]) names.push(account+"+255");
+  if (!services || Object.keys(services).length !== names.length ||
+      names.some(name=>!Object.hasOwn(services,name)))
+    throw Error("Rebuild all project services before running the preview.");
+  const runtime = async name => {
+    if (name !== "debug-service.wasm") return bytes(name);
+    const debuggerModule=source.get("inputs/debugger/debug-service.wasm");
+    if (debuggerModule) return debuggerModule;
+    throw Error("Pin inputs/debugger in dependencies.lock to debug services here.");
+  };
+  const run = await createRuntime(runtime, observer?.service);
   const mods = new Map();
   const load = async (name) => {
     const wasm = await bytes(name + ".wasm");
@@ -120,16 +117,16 @@ export async function createLab(
   let hashes;
   if (services !== undefined) {
     const modules = names.map((name) => services[name]);
-    run.stageServices(modules, account);
+    run.stageServices(modules);
     [hashes] = await Promise.all([Promise.all(modules.map(digest)),meter.measureCode(modules)]);
   }
   const info = rpc({
     op: "boot",
-    app: tickets ? undefined : account,
-    seed: tickets && seed,
+    app: fixture.seed ? undefined : account,
+    seed: !!fixture.seed && seed,
     services: hashes,
   });
-  if (!tickets && info.app !== account)
+  if (!fixture.seed && info.app !== account)
     throw Error("Unexpected app identity in the preview.");
   if (hashes) {
     const active = names.map((name, i) => {
@@ -341,12 +338,11 @@ export async function createLab(
       submit,
       headStamp: async () => block,
       localEvents,
-      // Only the verifier installed alongside Tickets in this pinned kit.
+      // Only the verifier checked against the current project above.
       localVerifiers: async (app) =>
-        tickets &&
         app === account &&
         names.includes(account + "+255")
-          ? ["tickets+255"]
+          ? [account + "+255"]
           : [],
     });
     let ask = 0;

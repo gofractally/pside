@@ -14,6 +14,8 @@ struct Entry {
     sha256: String,
     size: usize,
     schema: Option<String>,
+    #[serde(rename = "checkerHash")]
+    checker_hash: Option<String>,
 }
 #[derive(Deserialize)]
 struct Manifest {
@@ -26,7 +28,9 @@ fn assets_schema() -> [(&'static str, &'static [u8]); 5] {
     schemas!("tickets", "tokens", "nft", "terms", "accounts")
 }
 
-pub fn load(engine: &Engine) -> Result<Modules, String> {
+pub type Verifiers = BTreeMap<[u8; 32], AccountNumber>;
+
+pub fn load(engine: &Engine) -> Result<(Modules, Verifiers), String> {
     let mut modules = Modules::new();
     macro_rules! assets {($($name:literal),*)=>{[$(($name,&include_bytes!(concat!("../kit/",$name,".z"))[..])),*]}}
     let files = assets!(
@@ -42,9 +46,18 @@ pub fn load(engine: &Engine) -> Result<Modules, String> {
         "tickets+255",
         "verify-r1"
     );
-    insert(engine, &mut modules, &files, MANIFEST)?;
-    Ok(modules)
+    let verifiers = insert(engine, &mut modules, &files, MANIFEST)?;
+    for name in ["tickets+255", "verify-r1"] {
+        let id = AccountNumber::from_exact(name).map_err(|e| e.to_string())?;
+        if !verifiers.values().any(|account| *account == id) {
+            return Err(format!("{name} has no stored verifier hash"));
+        }
+    }
+    Ok((modules, verifiers))
 }
+
+#[cfg(feature = "live")]
+pub const PROJECT: [&str; 3] = ["tickets", "tickets+1", "tickets+255"];
 
 #[cfg(feature = "live")]
 pub const LIVE: &str = include_str!("../kit/live.json");
@@ -57,7 +70,8 @@ pub fn extend(engine: &Engine, modules: &mut Modules) -> Result<(), String> {
         modules,
         &assets!("tokens+1", "nft+1", "http", "accounts+1"),
         LIVE,
-    )
+    )?;
+    Ok(())
 }
 
 fn insert(
@@ -65,7 +79,8 @@ fn insert(
     modules: &mut Modules,
     files: &[(&str, &[u8])],
     manifest: &str,
-) -> Result<(), String> {
+) -> Result<Verifiers, String> {
+    let mut verifiers = Verifiers::new();
     let manifest: Manifest = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
     if files.len() != manifest.services.len() {
         return Err("Incomplete test kit".into());
@@ -93,13 +108,24 @@ fn insert(
         let id = AccountNumber::from_exact(&item.account)
             .map_err(|e| e.to_string())?
             .value;
+        // The native replay verifies both the stored Brotli stream and
+        // its inflated Wasm. Only the stored hash names the verifier.
+        if let Some(hash) = item.checker_hash {
+            let hash = psio::from_hex(&hash)
+                .map_err(|e| e.to_string())?
+                .try_into()
+                .map_err(|_| "Invalid stored verifier hash")?;
+            if hash == [0; 32] || verifiers.insert(hash, AccountNumber::new(id)).is_some() {
+                return Err("Missing or duplicate verifier hash".into());
+            }
+        }
         let module = Module::new(engine, expose_memory(&data)?)
             .map_err(|e| format!("{}: {e}", item.account))?;
         if modules.insert(id, module).is_some() {
             return Err("Duplicate service".into());
         }
     }
-    Ok(())
+    Ok(verifiers)
 }
 
 fn leb(data: &[u8], ptr: &mut usize) -> Result<usize, String> {

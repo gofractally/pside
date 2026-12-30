@@ -169,7 +169,6 @@ const usage = `PsiDE   Psi Development Environment
   pside web [--port 4184] [--allow-deploy --node URL --account NAME --sign KEYFILE]
   pside web [--port 4184] --ai-model MODEL
   pside new DIR [--template react|rust|cpp] [--account NAME]
-  pside new DIR --example headcount|gate|tickets
   pside lock DIR
   pside verify APP_DIR|APP.zip [--report json]
   pside verify @account --network https://network.tld [--report json]
@@ -204,7 +203,6 @@ async function main() {
       "psibase",
       "ca",
       "proxy",
-      "example",
       "template",
       "record",
       "report",
@@ -244,18 +242,8 @@ async function main() {
   )
     throw Error("Select one verification mode.");
   if (verb === "new") {
-    if (v.example) {
-      if (
-        v.template ||
-        v.account ||
-        !["headcount", "gate", "tickets"].includes(v.example)
-      )
-        throw Error("Use a known example without template options.");
-      await createTree(dir, await readTree(join(home, "examples", v.example)));
-    } else {
-      const account = v.account || basename(resolve(dir));
-      await createTree(dir, await createProject(account, v.template));
-    }
+    const account = v.account || basename(resolve(dir));
+    await createTree(dir, await createProject(account, v.template));
     return console.log("Created " + resolve(dir));
   }
   if (verb === "deploy" && v.sign) {

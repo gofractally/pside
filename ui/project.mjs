@@ -30,9 +30,8 @@ export async function localInput(name) {
   return new Uint8Array(await r.arrayBuffer());
 }
 export async function createProject(account, template = "react") {
-  if (!["react", "rust", "cpp", "funding"].includes(template))
-    throw Error("Choose react, rust or cpp.");
-  if (template === "funding" && account !== "give") throw Error("The funding SDK profile targets @give.");
+  if (typeof template !== "string" || !/^[a-z][a-z0-9_-]{0,62}$/.test(template))
+    throw Error("Choose an installed template.");
   if (typeof account !== "string" || !valid(account))
     throw Error(
       "Use a primary app name of up to 24 lowercase letters, digits and single hyphens, starting with a letter. The x- prefix is reserved.",
@@ -59,12 +58,21 @@ export async function createProject(account, template = "react") {
       const raw = await localInput(
         "templates/" + template + "/" + safePath(name),
       );
+      // Package bytes and paths are part of the provider's CID, even when
+      // their contents happen to be valid UTF-8 or contain a placeholder.
+      if (/^(?:deps|libraries|inputs)\//.test(name) || /\.(?:bin|wasm|jpe?g|png|webp)$/i.test(name) ||
+          name === "dependencies.lock") return [name, raw];
       const path = safePath(expand(name));
-      if (/\.(?:jpg|png|webp)$/.test(name)) return [path, raw];
       return [path, utf8.encode(expand(decode(raw)))];
     }),
   );
   const files = new Map(items.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   if (files.size !== items.length) throw Error("Duplicate template path.");
+  if (files.has("dependencies.lock")) {
+    // Starters travel with pins only. The editor mounts cached inputs
+    // on open and offers a fetch for missing directories.
+    const {packageEntries} = await import("./provider-packages.mjs");
+    packageEntries(files);
+  }
   return files;
 }

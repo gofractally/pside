@@ -1,7 +1,6 @@
 import { readToml } from "./app-plan.mjs";
 import { attachDocs } from "./doc-reference.mjs";
-// API data belongs to the network SDK. Never fetch or instantiate a plugin
-// named by an imported project, and never put reference files in a release.
+// Inspect passive declarations only. Never load code to discover a provider.
 import {
   documentPath,
   noteAt,
@@ -9,7 +8,7 @@ import {
   addDocumentation,
 } from "./api-docs.mjs";
 import { serviceAPI } from "./service-api.mjs";
-import { localInput } from "./project.mjs";
+import { packagePins, subtree, verifyPackage } from "./provider-packages.mjs";
 const decoder = new TextDecoder();
 const text = (bytes) => decoder.decode(bytes);
 const decode = (bytes) => {
@@ -22,7 +21,6 @@ const decode = (bytes) => {
 const record = (map, key) =>
   map && Object.hasOwn(map, key) ? map[key] : undefined;
 const accountPattern = /^[a-z][a-z0-9-]{0,23}(?:\+[1-9]\d{0,2})?$/;
-const packages = { httpserver: "http", verifyr1: "verify-r1" };
 export function linkedAccounts(files, parts = [], index = {}) {
   const manifest = "app.toml";
   let app;
@@ -59,7 +57,10 @@ export function linkedAccounts(files, parts = [], index = {}) {
   for (const p of parts)
     if (Array.isArray(p.dependencies))
       for (const dep of p.dependencies) use(dep, p.source);
-  const pins = decode(files.get("dependencies.lock"))?.interfaces;
+  const lock = decode(files.get("dependencies.lock"));
+  for (const mount of Object.keys(lock?.packages ?? {}))
+    if (mount.startsWith("deps/")) use(mount.slice(5), "dependencies.lock");
+  const pins = lock?.interfaces;
   for (const [name, pin] of Object.entries(pins ?? {})) {
     use(name, "dependencies.lock");
     if (Array.isArray(pin?.methods))
@@ -87,7 +88,7 @@ export function linkedAccounts(files, parts = [], index = {}) {
         if (!dependency) continue;
         const key = dependency[1].toLowerCase();
         const account =
-          record(index.aliases, key) ?? record(packages, key) ?? key;
+          record(index.aliases, key) ?? key;
         use(account, path, { version: dependency[2] });
       }
       if (section === "package.metadata.psibase") {
@@ -165,13 +166,63 @@ const button = (cls, label, fn) => {
   b.onclick = fn;
   return b;
 };
-export async function apiCatalog() {
-  const load = async (file) =>
-    decode(await localInput("sdk/" + file + ".json")) || {};
-  const [index, clients] = await Promise.all(
-    ["accounts", "client-api"].map((file) => load(file).catch(() => ({}))),
-  );
-  return { index, clients };
+// Build an index from the open project only. Validate packages independently
+// so a broken pin can still be repaired using the other providers' docs.
+export async function apiCatalog(files = new Map()) {
+  const index = { accounts: Object.create(null) };
+  const clients = { accounts: Object.create(null) };
+  const issues = [];
+  const result = { index, clients, issues };
+  if (!files.has("dependencies.lock")) return result;
+  let pins;
+  try {
+    pins = packagePins(JSON.parse(text(files.get("dependencies.lock"))));
+  } catch (error) {
+    issues.push(error.message);
+    return result;
+  }
+  for (const [mount, pin] of Object.entries(pins)) {
+    if (!mount.startsWith("deps/")) continue;
+    const account = mount.slice(5);
+    const tree = subtree(files, mount);
+    try {
+      await verifyPackage(mount, pin, tree);
+      const origin = { package: "@" + pin.publisher, handle: pin.handle };
+      const binary = tree.get("query.bin");
+      const bytes = tree.get("contract.json");
+      const live = tree.get("live.json");
+      const api = tree.get("client-api.json");
+      if (bytes) {
+        const schema = decode(bytes);
+        if (schema?.service !== account) throw Error("Mismatched contract for @" + account);
+        const sdl = binary ? await schemaText(binary) : text(tree.get("query.graphql"));
+        index.accounts[account] = {
+          ...origin,
+          ...await projectService({schema, bytes, sdl, docs: tree.get("service.docs.json")}),
+        };
+      }
+      if (api || live) {
+        const contract = api ? decode(api) : { methods: [] };
+        if (!Array.isArray(contract?.methods) || (contract.account && contract.account !== account))
+          throw Error("Mismatched client API for @" + account);
+        const client = { ...contract, ...origin };
+        if (live) {
+          const raw = decode(live)?.schema;
+          if (typeof raw !== "string") throw Error("Invalid live schema for @" + account);
+          client.sdl = await schemaText(Uint8Array.from(atob(raw), c => c.charCodeAt(0)));
+          client.live = serviceAPI(undefined, undefined, client.sdl).queries;
+        }
+        clients.accounts[account] = client;
+      }
+    } catch (error) {
+      issues.push(mount + " · " + error.message);
+    }
+  }
+  return result;
+}
+async function schemaText(binary) {
+  const { loadSchema, toSdl } = await import("./sdk/pql/index.js");
+  return toSdl(loadSchema(binary));
 }
 // Read the current build, never an installed lookalike from the SDK.
 export function builtAccounts(outputs) {
@@ -204,20 +255,26 @@ export function builtAccounts(outputs) {
         ? path.replace(/\.schema\.json$/, ".docs.json")
         : path.replace(/\.json$/, ".docs.json"));
     const ui = decode(outputs.get("schema/" + name + ".ui-events.json"));
-    const sdl =
-      name === app?.account
-        ? text(outputs.get("schema/node.graphql"))
-        : "";
     result.set(name, {
       name,
       path,
       schema,
       ui,
-      sdl,
+      sdl:"",
       bytes: data,
       docs: sidecar,
     });
   }
+  // A node projection belongs to the primary service. A separate query
+  // service owns the query SDL. A combined service can expose either.
+  const primary = result.get(app?.account);
+  const query = result.get(app?.account + "+1");
+  const nodeSDL = text(outputs?.get("schema/node.graphql"));
+  // A Cargo build can place the client's live-query SDL beside schema.bin.
+  // The corresponding service SDL is node.graphql in that layout.
+  const querySDL = outputs?.has("schema/schema.bin") ? "" : text(outputs?.get("schema/schema.graphql"));
+  if (primary) primary.sdl = nodeSDL || (!query ? querySDL : "");
+  if (query) query.sdl = querySDL;
   return [...result.values()];
 }
 export async function projectService({ schema, ui, sdl, docs, bytes }) {
@@ -547,15 +604,17 @@ export function showApi({
         "p",
         "api-empty",
         pkg
-          ? "This package exposes no browsable interface in this SDK."
-          : "This account is declared in your project. Its API is unavailable in this SDK.",
+          ? "This provider exposes no browsable interface."
+          : "Fetch a pinned provider package to explore this API.",
       ),
     );
   schema(body, "Service query schema", service.sdl);
   schema(body, "Client LiveQuery schema", client.sdl);
   if (pkg) {
     const meta = el("details", "api-origin");
-    meta.append(el("summary", "", "SDK package"));
+    meta.append(el("summary", "", "Provider package"));
+    const handle = service.handle ?? client.handle;
+    if (handle) meta.append(el("p", "", "Files CID"), el("code", "", handle));
     if (service.description && row.reason)
       meta.append(el("p", "", service.description));
     if (row.version)

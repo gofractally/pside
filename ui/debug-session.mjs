@@ -75,6 +75,7 @@ async function scenario(tree, request, built, observer, log) {
             m.services,
             m.account,
             hooks,
+            tree,
           );
         } else {
           let ok = true;

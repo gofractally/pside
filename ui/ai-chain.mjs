@@ -155,8 +155,10 @@ export function createAgentChain(progress = () => {}, spawn = worker) {
       await until(() => built, signal, 480000);
       const { account, files } = built;
       const names = [account, account + "+1"];
-      if (account === "tickets") {
-        names.push("tickets+255");
+      const {fixtureOptions} = await import("./provider-packages.mjs");
+      const fixture = fixtureOptions(tree);
+      if (files.has("server/"+account+"-validate.wasm")) names.push(account+"+255");
+      if (fixture.passes) {
         passes = createPassBroker();
       }
       const services = Object.fromEntries(
@@ -164,10 +166,11 @@ export function createAgentChain(progress = () => {}, spawn = worker) {
       );
       post({
         type: "boot",
+        source: tree,
         account,
         plugin: files.get("client/client-plugin.wasm"),
         services,
-        seed: account === "tickets",
+        seed: !!fixture.seed,
       });
       await until(() => boot, signal, 90000);
       await enter("alice", signal);

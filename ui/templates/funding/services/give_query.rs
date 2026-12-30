@@ -7,7 +7,8 @@ mod service {
         query::{Query, Read},
         Campaign, Receipt, GIVE, ISSUER, PAGE, PSI,
     };
-    use psibase::services::{http_server, tokens};
+    use tokens_service as tokens;
+    use psibase::services::http_server;
     use psibase::*;
     use std::rc::Rc;
 

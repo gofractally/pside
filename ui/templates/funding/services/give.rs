@@ -2,12 +2,39 @@
 //! on earlier transfers. The service never holds or redirects a donor's money.
 include!("give_tables.rs");
 
+
+// The pinned Transact contract names a verifier by its full code hash.
+// Borrow fields from the one result buffer returned by the system service.
+mod network {
+    use psibase::{call_or_abort, get_service, services::transact, Action, Checksum256, ServiceWrapper, Tapos};
+
+    #[derive(psio::PsszPack)]
+    pub struct Claim {
+        verifier: Checksum256,
+        raw_data: Vec<u8>,
+    }
+
+    #[derive(psio::PsszPack, psio::PsszView)]
+    pub struct Transaction {
+        tapos: Tapos,
+        actions: Vec<Action>,
+        claims: Vec<Claim>,
+    }
+
+    pub fn transaction() -> Vec<u8> {
+        let act = transact::Wrapper::pack_from(get_service()).getTransaction();
+        call_or_abort(act.sender, act.service, act.method, &act.rawData, 0)
+    }
+}
+
 #[psibase::service(name = "give", tables = "tables", ui_events = "give_core::GiveUi")]
 pub mod service {
+    use crate::network::{transaction, Transaction, TransactionPsszAccessors};
     use crate::tables::*;
     use give_core::{Campaign, GiveUi, Receipt, GIVE, ISSUER, PSI};
     use psibase::services::tokens::{Address, Proxies, Terms, TransferFlags};
-    use psibase::services::{token_types::TokenName, tokens, transact};
+    use tokens_service as tokens;
+    use psibase::services::token_types::TokenName;
     use psibase::*;
 
     fn require(ok: bool, why: &'static str) {
@@ -117,21 +144,21 @@ pub mod service {
     // Checking the receipt index also excludes repeated or nested invocations:
     // a transaction can produce at most one receipt, even with identical actions.
     fn payment(donor: AccountNumber, row: &Campaign, amount: u64) -> Checksum256 {
-        let tx = transact::Wrapper::call().getTransaction();
-        let order = get_current_action();
+        let tx = transaction();
+        let actions = psio::PsszView::<Transaction>::trusted(&tx).actions();
+        let order = psio::to_pssz(&get_current_action());
         require(
-            tx.actions.windows(2).any(|pair| {
-                let [pay, gift] = pair else {
-                    return false;
-                };
-                if gift != &order
-                    || pay.service != tokens::SERVICE
-                    || pay.sender != donor
-                    || pay.method != MethodNumber::from("transfer")
+            (1..actions.len()).any(|i| {
+                let pay = actions.get(i - 1);
+                let gift = actions.get(i);
+                if gift.bytes() != order.as_slice()
+                    || pay.service().bytes() != tokens::SERVICE.value.to_le_bytes()
+                    || pay.sender().bytes() != donor.value.to_le_bytes()
+                    || pay.method().bytes() != MethodNumber::from("transfer").value.to_le_bytes()
                 {
                     return false;
                 }
-                let Ok(args) = psio::from_pssz::<tokens::action_structs::transfer>(&pay.rawData)
+                let Ok(args) = psio::from_pssz::<tokens::action_structs::transfer>(pay.rawData().bytes())
                 else {
                     return false;
                 };
@@ -146,7 +173,7 @@ pub mod service {
             }),
             "Missing matching PSI payment",
         );
-        let id = sha256(&psio::to_pssz(&tx));
+        let id = sha256(&tx);
         require(
             ReceiptTable::read()
                 .get_index_by_transaction()

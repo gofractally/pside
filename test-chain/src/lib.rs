@@ -165,17 +165,37 @@ fn check_size(state: &Chain) -> R<()> {
     Ok(())
 }
 
-// Verify each proof in the same isolated execution as the transaction.
-// This also keeps sender and proof checks identical on both test paths.
-fn checker_row(state: &Chain) -> R<psibase::CodeRow> {
-    let name = account!("tickets+255");
-    let bytes = state.rows.get(&(2, psio::to_key(&psibase::code_key(name))))
+// The fixture installs its verifiers through SetCode, including isVerify.
+fn checker_row(state: &Chain, name: Account) -> R<psibase::CodeRow> {
+    let bytes = state
+        .rows
+        .get(&(2, psio::to_key(&psibase::code_key(name))))
         .ok_or("Missing validator code row")?;
     let row: psibase::CodeRow = psio::from_pssz(bytes).map_err(err)?;
-    if row.codeNum != name || row.vmType != 0 || row.codeHash == [0; 32] {
+    if row.codeNum != name
+        || row.vmType != 0
+        || row.flags & psibase::CodeRow::IS_VERIFY == 0
+        || row.codeHash == [0; 32]
+    {
         return Err("Invalid validator code row".into());
     }
     Ok(row)
+}
+
+// Use the pair in force at the referenced head, just like Chain::signing_head.
+// A missing claim gas row means the chain has never overridden the default.
+fn claim_gas_pair(state: &Chain, head: &psibase::BlockInfo) -> R<psibase::claim_gas::Pair> {
+    let row = state
+        .rows
+        .get(&(2, psio::to_key(&psibase::claim_gas_key())))
+        .map(|bytes| psio::from_pssz::<psibase::ClaimGasRow>(bytes))
+        .transpose()
+        .map_err(err)?
+        .unwrap_or_default();
+    Ok(psibase::claim_gas::in_force(
+        &row.record(),
+        Some(head.header.blockNum),
+    ))
 }
 
 fn transaction(
@@ -193,7 +213,7 @@ fn transaction(
         return Err("Transaction does not name the local head".into());
     }
     psibase::claim_gas::run_limit(
-        psibase::claim_gas::DEFAULT_PAIR,
+        claim_gas_pair(state, head)?,
         tx.tapos.claimBudget,
         proofs.len(),
     )
@@ -203,14 +223,8 @@ fn transaction(
     let signed = psibase::signed_hash(&head.blockId, &digest);
     let mut actions = Vec::with_capacity(proofs.len() + 1);
     for (claim, proof) in tx.claims.iter().zip(proofs) {
-        if psibase::claimed_code_id(claim) != psibase::code_id(&checker_row(state)?.codeHash) {
-            return Err("Unrecognized proof verifier".into());
-        }
-        let mut verify = psibase::make_verify(&signed, claim, proof);
-        // Route the confirmed code ID to the matching local module. Preserve
-        // the original claim in the proof arguments and the transaction.
-        verify.service = account!("tickets+255");
-        actions.push(verify);
+        // Keep the by-hash action unchanged until the verifier is dispatched.
+        actions.push(psibase::make_verify(&signed, claim, proof));
     }
     let body = ProcessTransactionArgs {
         transaction: psio::pssz::Nested::new(tx).map_err(err)?,
@@ -601,6 +615,125 @@ pub fn generate_script() -> R<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proof_route_binds_the_full_stored_hash_and_the_signing_head() {
+        let (reference, _, mut state) = baseline().unwrap();
+        let status: psibase::StatusRow =
+            psio::from_pssz(&state.rows[&(2, psio::to_key(&psibase::status_key()))]).unwrap();
+        let head = status.head.unwrap();
+        let step = reference
+            .steps
+            .iter()
+            .find(|step| step.name == "Admit once with the 72-byte pass")
+            .unwrap();
+        let mut tx: Transaction = psio::from_pssz(&hex(&step.transaction).unwrap()).unwrap();
+        let mut proofs = [hex(&step.proofs[0]).unwrap()];
+        let (digest, actions, _) = transaction(&state, &tx, &proofs, &head).unwrap();
+        let (hash, args) = psibase::verify_run_names(&actions[0]).unwrap();
+        assert_eq!(
+            hash,
+            checker_row(&state, account!("tickets+255"))
+                .unwrap()
+                .codeHash
+        );
+        assert_eq!(hash, tx.claims[0].verifier);
+        assert_eq!(
+            args,
+            to_pssz(&(
+                psibase::signed_hash(&head.blockId, &digest),
+                tx.claims[0].clone(),
+                proofs[0].clone()
+            ))
+        );
+
+        let vm = Runtime::new(&[]).unwrap();
+        let before = state.rows.clone();
+        assert_eq!(
+            vm.transact(&mut state, &actions[..1]).unwrap().rets,
+            vec![vec![1]]
+        );
+        assert_eq!(state.rows, before);
+        let mut unflagged = state.clone();
+        let mut row = checker_row(&state, account!("tickets+255")).unwrap();
+        row.flags &= !psibase::CodeRow::IS_VERIFY;
+        unflagged.rows.insert(
+            (2, psio::to_key(&psibase::code_key(row.codeNum))),
+            to_pssz(&row),
+        );
+        assert!(vm.transact(&mut unflagged, &actions[..1]).is_err());
+        let mut altered = actions[0].clone();
+        altered.rawData[31] ^= 1;
+        assert!(vm.transact(&mut state, &[altered]).is_err());
+        let mut direct = actions[0].clone();
+        direct.service = account!("tickets+255");
+        assert!(vm.transact(&mut state, &[direct]).is_err());
+
+        // A real P-256 presentation with one changed signature byte must
+        // fail inside the guest before Transact gets control.
+        proofs[0][36] ^= 1;
+        let (_, invalid, _) = transaction(&state, &tx, &proofs, &head).unwrap();
+        let rejected = vm.transact(&mut state, &invalid).unwrap();
+        assert!(rejected.rejected.is_some());
+        assert_eq!(rejected.trace, ["tickets+255.verifysys"]);
+        assert_eq!(state.rows, before);
+        assert!(transaction(&state, &tx, &[], &head).is_err());
+        tx.claims[0].verifier[31] ^= 1;
+        let (_, stale, _) = transaction(&state, &tx, &proofs, &head).unwrap();
+        assert!(vm.transact(&mut state, &stale).is_err());
+        tx.claims[0].verifier = hash;
+        let valid_budget = tx.tapos.claimBudget;
+        tx.tapos.claimBudget = 0;
+        assert!(transaction(&state, &tx, &proofs, &head).is_err());
+        tx.tapos.claimBudget = valid_budget;
+        tx.tapos.refBlockIndex ^= 1;
+        assert!(transaction(&state, &tx, &proofs, &head).is_err());
+    }
+
+    #[test]
+    fn r1_transaction_is_bound_to_the_head_and_the_packed_actions() {
+        use p256::ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey};
+
+        let (reference, _, state) = baseline().unwrap();
+        let status: psibase::StatusRow =
+            psio::from_pssz(&state.rows[&(2, psio::to_key(&psibase::status_key()))]).unwrap();
+        let head = status.head.unwrap();
+        let mut tx: Transaction =
+            psio::from_pssz(&hex(&reference.steps[0].transaction).unwrap()).unwrap();
+        let key = SigningKey::from_slice(&[7; 32]).unwrap();
+        // DER SubjectPublicKeyInfo header for an uncompressed P-256 point.
+        let mut spki = hex("3059301306072a8648ce3d020106082a8648ce3d030107034200").unwrap();
+        spki.extend_from_slice(key.verifying_key().to_encoded_point(false).as_bytes());
+        let account = psibase::verifier_for(&spki).unwrap();
+        let hash = checker_row(&state, account).unwrap().codeHash;
+        tx.claims.push(psibase::key_claim(&hash, &spki));
+        tx.tapos.claimBudget =
+            psibase::claim_gas::budget(claim_gas_pair(&state, &head).unwrap(), &[100_000_000])
+                .unwrap();
+        let digest = psibase::signed_hash(&head.blockId, &sha256(&to_pssz(&tx)));
+        let sig: Signature = key.sign_prehash(&digest).unwrap();
+        let proof = [sig.normalize_s().unwrap_or(sig).to_bytes().to_vec()];
+        let vm = Runtime::new(&[]).unwrap();
+        let execute = |tx: &Transaction, head: &psibase::BlockInfo| {
+            let (_, actions, _) = transaction(&state, tx, &proof, head).unwrap();
+            let mut fork = state.clone();
+            let run = vm.transact(&mut fork, &actions).unwrap();
+            if run.rejected.is_some() {
+                assert_eq!(fork.rows, state.rows);
+                assert_eq!(run.trace, ["verify-r1.verifysys"]);
+            }
+            run
+        };
+        let valid = execute(&tx, &head);
+        assert!(valid.rejected.is_none(), "{:?}", valid.rejected);
+        assert_eq!(valid.trace[0], "verify-r1.verifysys");
+        assert_eq!(valid.trace[1], "transact.processTransaction");
+        let mut other = head.clone();
+        other.blockId[31] ^= 1;
+        assert!(execute(&tx, &other).rejected.is_some());
+        tx.actions[0].rawData[0] ^= 1;
+        assert!(execute(&tx, &head).rejected.is_some());
+    }
+
     #[test]
     fn pinned_scenario() {
         assert_eq!(generate_script().unwrap(), SCRIPT);

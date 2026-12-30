@@ -19,11 +19,80 @@ export function readApp(read, files) {
   }
   return read(files.get('app.toml'),files.keys())
 }
+const rustName = name => name.replaceAll("-", "_")
+// Each prepared file and this manifest are covered by the profile lock.
+// Additional versions must be exported explicitly, including the active
+// feature set. A transitive compiler input is not an implicit alternative.
+export function rustLibraries(graph) {
+  const check = (ok, message) => { if (!ok) throw Error(message) };
+  const files = new Map();
+  for (const {path} of graph.files) {
+    const m = /^\/deps\/(lib([a-z][a-z0-9_]*)(?:-[0-9a-f]{16})?\.rlib)$/.exec(path)
+      ?? /^\/deps\/(([a-z][a-z0-9_]*)-[0-9a-f]{16}\.wasm)$/.exec(path);
+    if (m) {
+      if (!files.has(m[2])) files.set(m[2], new Set());
+      files.get(m[2]).add(m[1]);
+    }
+  }
+  return (dep, consumer) => {
+    const name = rustName(dep.package), versions = files.get(name);
+    const info = dep.label + " in " + consumer;
+    const bound = Object.hasOwn(graph.bindings ?? {},name) ? graph.bindings[name] : undefined;
+    if (bound === undefined) {
+      check(versions?.size === 1, "Unknown or ambiguous dependency " + info + ". Use a prepared SDK library or a local path.");
+      return [...versions][0];
+    }
+    if (typeof bound === "string") {
+      check(versions?.has(bound), "Invalid SDK binding " + info);
+      return bound;
+    }
+    check(Array.isArray(bound), "Invalid SDK binding " + info);
+    const compatible = bound.filter(({filename,features,version}) =>
+      versions?.has(filename) && Array.isArray(features) && dep.features.every(f=>features.includes(f)) &&
+      matchesVersion(dep.version, version));
+    check(compatible.length === 1, "No unique SDK binding for " + info + " (" +
+      [dep.version, ...dep.features].filter(Boolean).join(", ") + ")");
+    return compatible[0].filename;
+  };
+}
+
+// Match the exact and partial caret requirements used by the prepared
+// profiles. Unsupported ranges require a new reviewed binding.
+function matchesVersion(requirement, version) {
+  if (requirement === undefined || requirement === "*") return true;
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) return false;
+  if (requirement.startsWith("=")) return requirement.slice(1) === version;
+  if (!/^\^?\d+(?:\.\d+){0,2}$/.test(requirement)) return false;
+  const wanted = requirement.replace(/^\^/,"").split(".").map(Number);
+  const actual = version.split(".").map(Number);
+  for (let i=0; i<wanted.length; i++) {
+    if (actual[i] !== wanted[i]) return actual[i] > wanted[i] && wanted.slice(0,i).some(Boolean);
+  }
+  return true;
+}
+
+// The project reader authenticates the mounted trees. Only Cargo packages
+// explicitly exported by a locked source tree participate in name lookup.
+// Ordinary project crates still need a path, including vendored source.
+function lockedRoots(files) {
+  const data = files.get('dependencies.lock')
+  const packages = data ? JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data)).packages : {}
+  const libs = new Map()
+  for (const path of Object.keys(packages ?? {})) {
+    const match = /^libraries\/([a-zA-Z][a-zA-Z0-9_-]*)$/.exec(path)
+    if (!match || !files.has(path+'/Cargo.toml')) continue
+    const id=rustName(match[1])
+    if (libs.has(id)) throw Error('Ambiguous source library '+match[1])
+    libs.set(id,path)
+  }
+  return {libs,packages}
+}
 // Resolve only the parts of Cargo that can affect the pinned target. Features
 // of each local package are the union requested by all reachable consumers.
 // Activate them before sorting so a late feature can add a dependency edge.
 export function planProject(read, files, {profile='release',prepared,app=readApp(read,files)}={}) {
   if (!['debug','release'].includes(profile)) throw Error('Use debug or release.')
+  const {libs,packages}=lockedRoots(files)
   const roles=new Map(app.units.filter(u=>u.language==='rust').map(u=>[u.source,u.role]))
   // The web worker is a project-local cdylib, never a service deployment.
   // An unreferenced Cargo.toml anywhere else cannot add a build step.
@@ -57,6 +126,17 @@ export function planProject(read, files, {profile='release',prepared,app=readApp
       if (pkg.package.build || files.has(root+'/build.rs') || pkg['build-dependencies']) throw Error('Unsupported build hook in '+key)
       const entry=inside(root,pkg.lib?.path??'src/lib.rs')
       if (!files.has(entry)) throw Error('Missing library source '+entry)
+      const pinned=libs.get(rustName(name))===root
+      const version=pkg.package.version
+      if (root.startsWith('libraries/') && Object.hasOwn(packages??{},root) && !pinned)
+        throw Error('Library mount does not match Cargo package '+name+' in '+key)
+      if (pinned && (!entry.startsWith(root+'/src/') || pkg.lib?.['proc-macro'] ||
+          pkg.target || !(typeof version==='string' && /^\d+\.\d+\.\d+$/.test(version))))
+        throw Error('Expected a versioned source library under '+root+'/src')
+      const kit=pkg.package.metadata?.pside?.['test-kit']
+      if (kit!==undefined && (pinned || typeof kit!=='string' || !validName(kit) ||
+          !Object.hasOwn(packages??{},'inputs/'+kit)))
+        throw Error('Expected a locked test kit in '+key)
       const features=new Map(Object.entries(pkg.features??{}))
       for (const [feature,items] of features) {
         if (!validName(feature) || !Array.isArray(items) || !items.every(i=>typeof i==='string')) throw Error('Invalid feature '+feature+' in '+key)
@@ -74,7 +154,7 @@ export function planProject(read, files, {profile='release',prepared,app=readApp
         if (spec.optional && !explicit.has(label) && !features.has(label)) features.set(label,['dep:'+label])
         edges.set(label,{spec,enabled:!spec.optional,features:new Set(spec.features)})
       }
-      crate={key,root,name,entry,features,edges,enabled:new Set()}
+      crate={key,root,name,entry,pinned,version,kit,features,edges,enabled:new Set()}
       crates.set(root,crate)
       pending.add(crate)
     }
@@ -120,9 +200,15 @@ export function planProject(read, files, {profile='release',prepared,app=readApp
       const {spec}=edge
       const name=spec.package??label
       if (spec.git) throw Error('No network dependency resolution for '+label+' in '+key)
-      if (spec.path) {
-        edge.local=request(inside(root,spec.path),spec['default-features']!==false,edge.features)
-        if (edge.local.name!==name) throw Error(label+' resolves to '+edge.local.name+' in '+key)
+      const mount=libs.get(rustName(name))
+      const path=spec.path ? inside(root,spec.path) : mount
+      if (mount && mount!==path || crate.pinned && spec.path && path!==mount)
+        throw Error('Dependency '+label+' must refer to its own pinned source in '+key)
+      if (path!==undefined) {
+        edge.local=request(path,spec['default-features']!==false,edge.features)
+        if (rustName(edge.local.name)!==rustName(name)) throw Error(label+' resolves to '+edge.local.name+' in '+key)
+        if (edge.local.pinned && typeof edge.local.version==='string' && !matchesVersion(spec.version,edge.local.version))
+          throw Error(label+' requires '+spec.version+' but '+edge.local.key+' declares '+edge.local.version)
       } else if (prepared && !prepared.has(name.replaceAll('-','_'))) {
         throw Error('Crate '+label+' in '+key+' is not in the prepared SDK set.')
       }
@@ -138,11 +224,13 @@ export function planProject(read, files, {profile='release',prepared,app=readApp
     for (const [label,{spec,enabled,features,local}] of edges) {
       if (!enabled) continue
       if (local) visit(local)
-      requirements.push({label,package:spec.package??label,local:!!local,
+      requirements.push({label,package:local?.name??spec.package??label,local:!!local,
         version:spec.version,features:[...features].sort(),defaults:spec['default-features']!==false})
     }
-    if (rust.some(u=>u.name===name)) throw Error('Duplicate package '+name)
+    if (rust.some(u=>rustName(u.name)===rustName(name))) throw Error('Duplicate package '+name)
     rust.push({root,name,role:roles.get(root)??'library',entry,requirements,
+      ...(crate.pinned && typeof crate.version==='string'?{pkgVersion:crate.version}:{}),
+      ...(crate.kit?{kit:'inputs/'+crate.kit+'/'}:{}),
       dependencies:requirements.map(dep=>dep.label),features:[...enabled].sort(),
       ...(workers.has(root)?{output:workers.get(root)}:{})})
     seen.add(root)

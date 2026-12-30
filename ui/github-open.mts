@@ -54,6 +54,7 @@ import { fetchHistory } from "./github-full.mjs";
 import { checkout, importGit } from "./git.mjs";
 import { track } from "./git-sync.mjs";
 import { safePath } from "./files.mjs";
+import { packageEntries, subtree } from "./provider-packages.mjs";
 import { appAccount } from "./developer.mjs";
 
 const scanLimit = 4, bulkLimit = 100;
@@ -182,12 +183,23 @@ export async function cloneApp(vault: RepositoryRead, selected: Selection, signa
   signal.throwIfAborted();
   const gitRepo: Repository = track(await importGit(null, data), data, true);
   const files = await checkout(gitRepo);
-  const {deployment} = projectPlan(files);
   const file = files.get("app.toml");
   if (!file) throw Error("The selected commit has no app.toml.");
   const { entry, account } = identity(file);
-  if (entry !== selected.entry || account !== selected.account || deployment.account !== account || data.head !== head || !files.has(entry))
+  if (entry !== selected.entry || account !== selected.account || data.head !== head || !files.has(entry))
     throw Error("The checked-out app does not match the selected branch or its entry file is missing.");
+  // A thin checkout may reference a locked Cargo crate before the user has
+  // chosen how to fetch it. Never silently accept other planning errors or
+  // a partially checked-out package. The compiler rechecks the complete plan.
+  try {
+    if (projectPlan(files).deployment.account !== account)
+      throw Error("The project account does not match its deployment.");
+  } catch (error) {
+    const missing = error instanceof Error && /^Missing (libraries\/[A-Za-z0-9_-]+)\/Cargo\.toml$/.exec(error.message);
+    if (!missing || !new Map(packageEntries(files)).has(missing[1]) || subtree(files, missing[1]).size)
+      throw error;
+    progress?.("Open Dependencies to fetch the locked provider exports before building.");
+  }
   signal.throwIfAborted();
   return { files, gitRepo, name: repo + " · " + branch, commits: data.commitCount, anchors: data.anchorCount };
 }

@@ -21,6 +21,7 @@ pub struct Runtime {
     pub meter: std::cell::RefCell<crate::meter::Meter>,
     engine: Engine,
     modules: kit::Modules,
+    verifiers: kit::Verifiers,
     linker: Linker<Host>,
 }
 #[derive(Clone, Default)]
@@ -64,7 +65,7 @@ impl Runtime {
         let mut cfg = Config::default();
         cfg.wasm_wide_arithmetic(true).consume_fuel(true);
         let engine = Engine::new(&cfg);
-        let mut modules = kit::load(&engine)?;
+        let (mut modules, verifiers) = kit::load(&engine)?;
         for deploy in install {
             let id = Account::from_exact(&deploy.account)
                 .map_err(|e| e.to_string())?
@@ -88,6 +89,7 @@ impl Runtime {
         Ok(Rc::new(Self {
             engine,
             modules,
+            verifiers,
             linker,
             meter: Default::default(),
         }))
@@ -105,9 +107,7 @@ impl Runtime {
             for (name, bytes) in project {
                 let id = Account::from_exact(name).map_err(|e| e.to_string())?.value;
                 if replace_tickets {
-                    if !matches!(name.as_str(), "tickets" | "tickets+1" | "tickets+255")
-                        || !vm.modules.contains_key(&id)
-                    {
+                    if !kit::PROJECT.contains(&name.as_str()) || !vm.modules.contains_key(&id) {
                         return Err("Unsupported replacement".into());
                     }
                 } else if id == 0 || vm.modules.contains_key(&id) {
@@ -137,10 +137,28 @@ impl Runtime {
                         bad.name()
                     ));
                 }
+                if vm.is_verifier(id) {
+                    vm.verifiers.retain(|_, account| account.value != id);
+                    let hash = psibase::sha256(&psibase::code_not_compressed(bytes));
+                    if vm.verifiers.insert(hash, Account::new(id)).is_some() {
+                        return Err("Duplicate verifier hash".into());
+                    }
+                }
                 vm.modules.insert(id, module);
             }
         }
         Ok(runtime)
+    }
+
+    #[cfg(feature = "live")]
+    pub fn verifier_hash(&self, account: Account) -> Option<[u8; 32]> {
+        self.verifiers
+            .iter()
+            .find_map(|(hash, name)| (*name == account).then_some(*hash))
+    }
+
+    fn is_verifier(&self, id: u64) -> bool {
+        self.verifiers.values().any(|name| name.value == id)
     }
 
     pub fn transact(
@@ -175,24 +193,33 @@ impl Runtime {
         for a in actions {
             // Each proof runs in a fresh checker instance, with the pin's
             // proof memory ceiling. No proof gets service state or side effects.
-            let checker = a.service == account!("tickets+255");
+            let checker = a.service == Account::default();
+            let (id, args) = if checker {
+                let (hash, args) = psibase::verify_run_names(a)?;
+                let name = *self.verifiers.get(&hash).ok_or("Unknown proof verifier")?;
+                if a.method != Method::from_name("verifySys")
+                    || hash != crate::checker_row(&s.data().state, name)?.codeHash
+                {
+                    return Err("Unrecognized proof verifier".into());
+                }
+                (name.value, args)
+            } else {
+                if self.is_verifier(a.service.value) {
+                    return Err("Proof verifier requires a call by hash".into());
+                }
+                (a.service.value, a.rawData.as_slice())
+            };
             if checker {
                 let h = s.data_mut();
-                h.instances.remove(&a.service.value);
-                h.handles.remove(&a.service.value);
+                h.instances.remove(&id);
+                h.handles.remove(&id);
                 h.limits = StoreLimitsBuilder::new()
                     .memory_size((psibase::WasmConfigRow::DEFAULT_PROOF_PAGES as usize) << 16)
                     .instances(24)
                     .table_elements(65536)
                     .build();
             }
-            let outcome = invoke(
-                s.as_context_mut(),
-                a.sender.value,
-                a.service.value,
-                a.method.value,
-                &a.rawData,
-            );
+            let outcome = invoke(s.as_context_mut(), a.sender.value, id, a.method.value, args);
             if checker {
                 s.data_mut().limits = StoreLimitsBuilder::new()
                     .memory_size(32 << 20)
@@ -202,7 +229,8 @@ impl Runtime {
             }
             match outcome {
                 Ok(ret) if checker && ret.value != [1] => {
-                    s.data_mut().execution.rejected = Some("the claim's code did not accept the proof".into());
+                    s.data_mut().execution.rejected =
+                        Some("the claim's code did not accept the proof".into());
                     break;
                 }
                 Ok(ret) => s.data_mut().execution.rets.push(ret.value),
@@ -244,14 +272,10 @@ fn invoke(
     }
     let name = Account::new(id);
     let method_name = Method::new(method);
-    // The checker sees its code ID as its service number. Its account
-    // name is only the lookup key of this sandbox's installed module.
-    let guest_id = if name == account!("tickets+255") {
-        let row = crate::checker_row(&s.data().state).map_err(bad)?;
-        let id = psibase::code_id(&row.codeHash);
-        if id == [0;8] { return Err(bad("missing checker id")); }
-        u64::from_le_bytes(id)
-    } else { id };
+    // By-hash runs pass service zero to start and called. The fixture
+    // account is only a private key into this runtime's module map.
+    let checker = s.data().vm.is_verifier(id);
+    let guest_id = if checker { 0 } else { id };
     s.data_mut()
         .execution
         .trace
@@ -296,7 +320,7 @@ fn invoke(
         // Follow psinode_native::db_mode::starting_handles. Checker
         // code has no access to any database or service at all.
         let mut handles = Handles::default();
-        if name != account!("tickets+255") {
+        if !checker {
             let own = id.to_be_bytes();
             handles.open(0, own.to_vec(), 3).map_err(bad)?;
             handles.open(0, own[..7].to_vec(), 1).map_err(bad)?;
@@ -478,10 +502,10 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
                   d: u32,
                   size: i32|
      -> R<i64> {
-        if c.data().current.service == account!("tickets+255").value
-            || id == account!("tickets+255").value
+        if c.data().vm.is_verifier(c.data().current.service)
+            || c.data().vm.is_verifier(id)
             || (sender != c.data().current.service
-            && c.data().current.service != account!("transact").value)
+                && c.data().current.service != account!("transact").value)
             || flags != 0
             || c.data().in_alloc
         {
@@ -624,11 +648,32 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
             0,
         )
     });
+    abi!("getCalledServices", |mut c: C,
+                               d: u32,
+                               size: i32|
+     -> R<i64> {
+        // These are the only isPrivileged services in the boot packages.
+        let host = c.data();
+        if ![account!("transact"), account!("db"), account!("http")]
+            .contains(&Account::new(host.current.service))
+        {
+            return Err(bad("getCalledServices requires privileges"));
+        }
+        // Instances belong to this execution and mode. By-hash proofs
+        // have their own run mode and do not count as named calls.
+        let names: Vec<u8> = host
+            .instances
+            .keys()
+            .filter(|id| !host.vm.is_verifier(**id))
+            .flat_map(|id| id.to_le_bytes())
+            .collect();
+        deliver(&mut c, &names, d, size, 0)
+    });
     abi!("getSequence", |mut c: C| -> R<u64> {
         if c.data().sequence_taken >= 1024 {
             return Err(bad("transaction sequence limit"));
         }
-        if c.data().current.service == account!("tickets+255").value {
+        if c.data().vm.is_verifier(c.data().current.service) {
             return Err(bad("checker cannot allocate sequence"));
         }
         c.data_mut().sequence_taken += 1;
@@ -647,7 +692,7 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
      -> R<()> {
         charge(c.data_mut(), n)?;
         let service = c.data().current.service;
-        if service == account!("tickets+255").value {
+        if c.data().vm.is_verifier(service) {
             return Err(bad("checker cannot emit events"));
         }
         let bytes = read(&c, p, n)?;

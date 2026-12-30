@@ -46,12 +46,6 @@ export async function sdkAssets(out, add, log, extend) {
     }
     add(dest, bytes);
   }
-  for (const path of ["sdk/test-chain.wasm", "sdk/debug-service.wasm"]) {
-    const bytes = out.get("site/" + path);
-    if (!bytes) throw Error("Compiler omitted " + path);
-    out.delete("site/" + path);
-    await emit(path, bytes);
-  }
   await emit("sdk/self-assets.json", index);
   let count = 0;
   for (const [path, size, digest] of inputs) {

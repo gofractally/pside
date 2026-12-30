@@ -17,7 +17,7 @@ serde_json.workspace = true
 wasmi = { version = "=2.0.5", default-features = false, features = ["stable", "simd", "std", "portable-dispatch", "validate", "deterministic", "prefer-btree-collections"] }
 miniz_oxide = "0.8"
 psibase_client_plugin = { workspace = true }
-tickets-core = "0.29.0"
+tickets-core = { path = "../libraries/tickets-core" }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 ecdsa = { version = "0.16", default-features = false, features = ["verifying"] }
 
@@ -26,3 +26,6 @@ ecdsa = { version = "0.16", default-features = false, features = ["verifying"] }
 live = []
 # Only the separate debug worker loads this host extension.
 debug-hooks = ["live"]
+
+[package.metadata.pside]
+test-kit = "test-chain-kit"

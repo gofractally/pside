@@ -14,7 +14,7 @@ export async function localView(files, build) {
     end = original.indexOf("const hex =", start);
   if (start === -1 || end === -1)
     throw Error(
-      "This Tickets project needs its Home pass adapter in " + path + ".",
+      "This preview needs its Home pass adapter in " + path + ".",
     );
   view.set(
     path,

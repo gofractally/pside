@@ -1,4 +1,5 @@
-import { projectPlan } from "./app-plan.mjs";
+import { projectPlan, readToml } from "./app-plan.mjs";
+import { planProject, rustLibraries } from "./app-kit.mjs";
 // Locked, offline Cargo profile. The SDK's unit graph is resolved on the chain
 // maintainer's side. Only the checked-in local packages are compiled here.
 // rustc, its nested proc macros and the service linker all run as Wasm.
@@ -10,12 +11,9 @@ import { bytes } from "./sdk/input.mjs";
 import bootstrap from "./sdk/rust/libs.mjs";
 import { attachMacroHost } from "./macro-host.mjs";
 import { safePath } from "./files.mjs";
-import { nativeManifests, nativeName, nativeProfile } from "./native-profile.mjs";
-import { localResolver } from "./project-libraries.mjs";
 
 const text = new TextDecoder("utf8", { fatal: true });
 const encode = (value) => new TextEncoder().encode(value);
-export const root = "/work/Tickets";
 const target = "wasm32-wasip1";
 const preopens = ["/", "/sysroot", "/work", "/out", "/tmp", "/deps"];
 const date = 946684800000000000n;
@@ -228,179 +226,74 @@ export async function cargoTools() {
     },
   };
 }
-const pinned = (spec, hash) =>
-  spec.baseSha256 === hash || spec.manifestSha256 === hash;
-const manifestName = (unit) => safePath(unit.root + "/Cargo.toml");
-export const fundingProfile = "funding-v1";
-// The SDK supplies external libraries and per-target compiler settings. This
-// profile pins its own package manifests and only reuses those settings.
-// Each app crate is compiled under its real Rust name from the app snapshot.
-const fundingHashes = {
-  "give-pkg": "ad16f3c74fcdcc2f54d4718f64183cfb8d7dc32a3593c0ae34d90005962d0e88",
-  "give-core": "470b65f809392378fa001a0ece5feb798c967f92b65a8974e63a4e5c56b9640b",
-  give: "e699b2b3487b45473740fc04147d99343bed7ffc47ed736cc31aa419460434ed",
-  "r-give": "d712f695443e662babc35d5d1325a71f80630c4832fcaa89da6b8eba5c1be3bb",
-  "give-client-api": "5cd1199253189b9d88b98a22364fc7707b206c1a23974a507aaee426bdfbcce5",
-  "give-client-plugin": "3555971156ec8cc1b41e1af5e3f9691c174b9074fc4d523288e3d038ffd4ef2f",
-};
-function fundingGraph(graph, sdk, account="give", hashes=fundingHashes) {
-  const crates = {}, targets = {};
-  for (const [name, manifestSha256] of Object.entries(hashes)) {
-    const key = name.replace(account, "tickets");
-    const target = sdk[key];
-    targets[name] = {
-      source: target.source.replace("tickets", account),
-      manifestSha256,
-    };
-    if (name === account+"-pkg") continue;
-    const unit = graph.crates[key];
-    failUnless(unit && pinned(target, unit.manifestSha256), "Cargo SDK unit mismatch: " + key);
-    const externs = {};
-    for (const [alias, path] of Object.entries(unit.externs)) {
-      if (path.startsWith("@")) {
-        externs[alias.replace("tickets", account)] = path.replace("tickets", account);
-      } else externs[alias] = path;
-    }
-    crates[name] = { ...unit, externs, manifestSha256 };
-  }
-  return { crates, targets };
-}
-export async function resolveUnits(project, graph, tools) {
+// The workspace fixes the roles and layout needed by the reflection pass.
+// Actual externs, aliases, features and source libraries come from Cargo.toml
+// plus the project's authenticated mounts. No example or SDK-supplied app
+// package participates in resolving a workspace.
+export async function resolveUnits(project, graph) {
   failUnless(
     !graph.incomplete && graph.version === 1 && graph.target === target,
     "Incompatible Cargo SDK.",
   );
-  // Targets bind the source layout to the external SDK dependency graph.
-  // Resolve no user-supplied ../ paths in the compiler's virtual filesystem.
-  const sdk = JSON.parse(text.decode(await read("targets.json")));
-  const manifest = projectPlan(project).manifest;
-  const native = manifest.cargo === nativeProfile;
-  const funding = native || manifest.cargo === fundingProfile;
-  const account = native ? nativeName(manifest.components.find(c=>c.role==="service").account) : funding ? "give" : "tickets";
-  const baselines = JSON.parse(text.decode(await read("workspace.json")));
-  let docsForProfile = baselines[account], hashes;
-  if(native) {
-    const data=await nativeManifests(account,baselines);
-    docsForProfile=data.docs;
-    hashes=Object.create(null);
-    hashes[account+"-pkg"]=await sha(data.project.get("Cargo.toml"));
-    for(const [path,doc] of Object.entries(docsForProfile))
-      hashes[doc.package.name]=await sha(data.project.get(path));
-  }
-  const { crates, targets } = funding
-    ? fundingGraph(graph, sdk, account, hashes)
-    : { crates: graph.crates, targets: sdk };
-  const names = Object.keys(crates).sort();
-  const sdkNames = Object.keys(graph.crates);
+  const {manifest, app: {account}} = projectPlan(project);
+  const validator = manifest.validator;
+  const cli = manifest.components.some(c=>c.role==="cli");
+  const pkg = readToml(project.get("Cargo.toml"));
+  const services = validator ? [account, validator] : [account];
+  const entry = account + "_package.rs";
   failUnless(
-    sdkNames.length === 7 &&
-      [
-        "tickets-core",
-        "tickets",
-        "r-tickets",
-        "verify-tkt",
-        "tickets-client-api",
-        "tickets-client-plugin",
-        "tickets-cli-view",
-      ].every((n) => sdkNames.includes(n)),
-    "Incomplete Cargo dependency graph.",
+    pkg.package?.name === account + "-pkg" &&
+    JSON.stringify(pkg.package.metadata?.psibase?.services) === JSON.stringify(services) &&
+    pkg.lib?.path === entry && project.has(entry) && !pkg.package.build &&
+    !project.has("build.rs") && !pkg["build-dependencies"],
+    "Expected the " + account + "-pkg service package and " + entry,
   );
-  const paths = ["Cargo.toml", ...names.map((k) => manifestName(crates[k]))];
-  for (const p of paths) failUnless(project.has(p), "Missing " + p);
-  const [pkg, ...docs] = tools.manifests(
-    paths.map((p) => text.decode(project.get(p))),
-  );
-  const pkgName = account+"-pkg";
-  const pkgTarget = targets[pkgName];
-  failUnless(
-    pkg.package?.name === pkgName &&
-      pkg.package.metadata?.psibase?.services?.join(",") ===
-        (funding ? account : "tickets,verify-tkt"),
-    "Expected the " + pkgName + " service package.",
-  );
-  failUnless(
-    project.has(pkgTarget.source) &&
-      pkg.lib?.path === pkgTarget.source &&
-      pinned(sdk["tickets-pkg"], graph.packageManifestSha256) &&
-      (await sha(project.get("Cargo.toml"))) === pkgTarget.manifestSha256,
-    "Missing package source or changed root manifest. Resolve a new Cargo lock.",
-  );
+  const own = {
+    service: ["service",account],
+    query: ["query-service","r-"+account],
+    plugin: ["client-plugin",account+"-client-plugin"],
+    api: ["client-plugin/api",account+"-client-api"],
+    types: ["core",account+"-core"],
+    ...(validator ? {verify:["verify",validator]} : {}),
+    ...(cli ? {cli:["cli-view",account+"-cli-view"]} : {}),
+  };
+  const app = {units:Object.entries(own).map(([role,[source]]) => ({language:"rust",role,source}))};
+  const {rust} = planProject({cargo:readToml}, project, {app});
+  const library = rustLibraries(graph);
   const loaded = new Map();
-  const extend = localResolver(project, tools, graph, docsForProfile, loaded);
-  for (const [i, name] of names.entries()) {
-    const unit = { ...crates[name], externs: { ...crates[name].externs } },
-      doc = docs[i],
-      path = manifestName(unit);
-    failUnless(
-      doc.package?.name === name,
-      "Package name differs from the pinned graph in " + path,
-    );
-    failUnless(
-      pinned(targets[name], unit.manifestSha256),
-      "Manifest changed in " +
-        path +
-        ". Resolve a new dependency lock before building.",
-    );
-    failUnless(
-      !doc.package.build && !project.has(unit.root + "/build.rs"),
-      "Project build scripts are outside this locked profile.",
-    );
-    const entry = safePath(targets[name].source);
-    failUnless(
-      doc.lib?.path === "../".repeat(unit.root.split("/").length) + entry,
-      "Unexpected library path in " + path,
-    );
-    failUnless(project.has(entry), "Missing Rust entry point " + entry);
-    const dependencies = [];
-    if ((await sha(project.get(path))) !== targets[name].manifestSha256)
-      extend(doc, unit, path);
-    // Each funding manifest may use a strict subset of the locked externs.
-    // Never pass the full plugin dependency pack to an app by default.
-    if (funding) {
-      const externs = {};
-      for (const dep of Object.keys(doc.dependencies || {})) {
-        const alias = dep.replaceAll("-", "_");
-        failUnless(Object.hasOwn(unit.externs, alias), "Unresolved dependency " + dep + " in " + path);
-        externs[alias] = unit.externs[alias];
-      }
-      unit.externs = externs;
+  for (const {name,root,role,entry,requirements,features,pkgVersion,kit} of rust) {
+    const path=root+"/Cargo.toml";
+    const doc=readToml(project.get(path));
+    failUnless(/^[a-z][a-z0-9_-]{0,62}$/.test(name) && !["std","core","alloc","proc_macro"].includes(name) &&
+      !kit && !doc.lib?.["proc-macro"] && !doc.target, "Unsupported Cargo library in "+path);
+    const client=role==="cli" || role==="plugin";
+    if (role!=="library") {
+      const component=manifest.components.find(c=>c.role===role && c.language==="rust");
+      failUnless(own[role][1]===name && component?.source===entry && (!client || doc.lib?.["crate-type"]?.includes("cdylib")),
+        "Expected "+own[role][1]+" at "+component?.source+" in "+path);
+    } else {
+      failUnless(/^(?:libraries\/[A-Za-z0-9_-]+|deps\/[a-z0-9+-]+\/rust)$/.test(root) &&
+        entry.startsWith(root+"/src/"), "Unexpected library path in "+path);
     }
-    for (const [alias, file] of Object.entries(unit.externs)) {
-      if (file.startsWith("@")) {
-        const dep = file.slice(1);
-        failUnless(
-          loaded.has(dep) || (Object.hasOwn(crates, dep) &&
-            Object.hasOwn(doc.dependencies || {}, dep)),
-          "Unresolved local dependency " + dep + " in " + path,
-        );
-        dependencies.push(dep);
-      } else
-        failUnless(
-          graph.files.some((f) => f.path === "/deps/" + file),
-          "The SDK does not provide " + alias + " for " + name,
-        );
+    const externs=Object.create(null), dependencies=[];
+    for (const dep of requirements) {
+      const key=dep.label.replaceAll("-","_");
+      failUnless(/^[a-z][a-z0-9_]{0,62}$/.test(key) && !Object.hasOwn(externs,key),
+        "Invalid or duplicate dependency "+dep.label+" in "+path);
+      if (dep.local) {
+        const child=loaded.get(dep.package);
+        failUnless(child && !child.types.includes("cdylib"), "Expected linkable dependency "+dep.label+" in "+path);
+        dependencies.push(dep.package);
+        externs[key]="@"+dep.package;
+      } else externs[key]=library(dep,name);
     }
     loaded.set(name, {
-      ...unit,
-      name,
-      dependencies,
-      entry,
-      package: doc.package,
+      name,root,role,entry,dependencies,externs,package:doc.package,
+      edition:"2021",types:client ? ["cdylib","rlib"] : ["rlib"],
+      cfg:features.map(f=>'feature="'+f+'"'), ...(pkgVersion ? {pkgVersion} : {}),
     });
   }
-  const done = new Map(),
-    active = new Set();
-  const plan = (name) => {
-    if (done.has(name)) return;
-    failUnless(!active.has(name), "Dependency cycle at " + name);
-    active.add(name);
-    const spec = loaded.get(name);
-    for (const child of spec.dependencies) plan(child);
-    active.delete(name);
-    done.set(name, spec);
-  };
-  names.forEach(plan);
-  return done;
+  return loaded;
 }
 // Hints only affect the first attempt. No SDK file is deleted or hidden.
 // The compiler and nested macros use a synchronous WASI filesystem. On
@@ -450,7 +343,7 @@ export function mountInput(fs, file, data, attempt) {
     },
   });
 }
-async function mount(fs, graph, projectRoot, attempt) {
+async function mount(fs, graph, projectRoot, attempt, platform) {
   for (const lib of bootstrap)
     fs.writeFile(
       "/sysroot/lib/rustlib/" + target + "/lib/" + lib,
@@ -474,11 +367,11 @@ async function mount(fs, graph, projectRoot, attempt) {
         );
         safePath(path.slice(1));
         paths.add(path);
-        if (attempt.prefetch && !attempt.prefetch.has(sha256)) {
+        if (!platform?.has(path) && attempt.prefetch && !attempt.prefetch.has(sha256)) {
           mountInput(fs, file, null, attempt);
           continue;
         }
-        const raw = await read("files/" + sha256);
+        const raw = platform?.get(path) ?? await read("files/" + sha256);
         failUnless(
           raw.length === size && (await sha(raw)) === sha256,
           "Damaged Cargo SDK input " + path,
@@ -492,7 +385,7 @@ async function mount(fs, graph, projectRoot, attempt) {
 // Only these files enter the compiler filesystem. The preview cache uses
 // exactly the same predicate, including files read by Rust macros.
 export const isCargoSource = (path) =>
-  /^(?:Cargo\.toml$|app\.toml$|pside\.lock$|dependencies\.lock$|[a-z][a-z0-9]*_package\.rs$|tests\/.+\.rs$|(?:services|shared|client|cli|core|verify|service|query-service|client-plugin|cli-view|libraries|deps)\/)/.test(
+  /^(?:Cargo\.toml$|app\.toml$|pside\.lock$|dependencies\.lock$|platform\.lock$|[a-z][a-z0-9]*_package\.rs$|tests\/.+\.rs$|(?:services|shared|client|cli|core|verify|service|query-service|client-plugin|cli-view|libraries|deps)\/)/.test(
     path,
   );
 export async function loadClang(load = bytes) {
@@ -508,14 +401,14 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
   // release cache entries, even if a caller accidentally passed a cache.
   if (debugCrates) cache = undefined;
   const tools = await cargoTools();
-  const graph = JSON.parse(text.decode(await read("manifest.json")));
+  const { platformGraph } = await import("./platform-browser.mjs");
+  const base = JSON.parse(text.decode(await read("manifest.json")));
+  const { graph, inputs: platform } = await platformGraph(project, base, log);
   const units = await resolveUnits(project, graph, tools);
-  const settings=projectPlan(project).manifest;
-  const account=settings.cargo===nativeProfile ? nativeName(settings.components.find(c=>c.role==="service").account) : settings.cargo===fundingProfile?"give":"tickets";
-  const funding=account!=="tickets";
-  const projectRoot = funding ? "/work/"+account[0].toUpperCase()+account.slice(1) : root;
+  const { app:{account} } = projectPlan(project);
+  const projectRoot = "/work/"+account[0].toUpperCase()+account.slice(1);
   return lockedDriver({
-    project, projectRoot, graph, units, tools, log, attempt, cache, debugCrates, account,
+    project, projectRoot, graph, platform, units, tools, log, attempt, cache, debugCrates, account,
   });
 }
 
@@ -528,17 +421,16 @@ export function canShareCompiler(host) {
 }
 
 export async function lockedDriver({
-  project, projectRoot, graph, units, tools, log, attempt = {}, cache, debugCrates,
+  project, projectRoot, graph, platform, units, tools, log, attempt = {}, cache, debugCrates,
   account, source = isCargoSource,
 }) {
-  const funding = account !== "tickets";
   const fs = volume();
   const count = attempt.prefetch
     ? graph.files.filter(f => attempt.prefetch.has(f.sha256)).length
     : graph.files.length;
   log("Cargo  Loading " + count + " of " + graph.files.length + " locked SDK inputs");
   const [, compilerBytes] = await Promise.all([
-    mount(fs, graph, projectRoot, attempt),
+    mount(fs, graph, projectRoot, attempt, platform),
     bytes("rust/rustc.wasm").then(async (b) => {
       failUnless(
         (await sha(b)) === graph.compilerSha256,
@@ -753,7 +645,7 @@ export async function lockedDriver({
       });
     },
     package() {
-
+      const validator=[...units.values()].find(unit=>unit.role==="verify")?.name;
       return rustc({
         name: account + "-pkg",
         dir: projectRoot,
@@ -763,9 +655,9 @@ export async function lockedDriver({
         deps: {
           [account]: "@" + account,
           ["r_" + account]: "@r-" + account,
-          ...(funding ? {} : { verify_tkt: "@verify-tkt" }),
+          ...(validator ? { [validator.replaceAll("-", "_")]: "@"+validator } : {}),
           psibase_user_workspace_hack:
-            graph.crates.tickets.externs.psibase_user_workspace_hack,
+            units.get(account).externs.psibase_user_workspace_hack,
         },
       });
     },
