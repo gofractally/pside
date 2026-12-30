@@ -5,32 +5,32 @@
       "account": "accounts",
       "package": "AccountsService",
       "version": "0.29.0",
-      "archive": "5c67c65bf54d3632d4ec7e31cf064cdf6b639232209a8ef05f6499f800a039eb",
-      "sha256": "baed055705c77d300ec9700c29d5c98235b3165686155530d26cc31757c04538",
-      "size": 293555,
-      "schema": "91b7b6e561198dc0146ef27e1fbfb3c5898e4dfe0149d26a368a170797aabae6"
+      "archive": "e12841f83c4b3484efba633fd59238404cb225618328f5f4445ee7d2e9a236eb",
+      "sha256": "d03dccc96b5177c65c1252881df01a6fb1c1784f92a79ccaa1058e77108e548e",
+      "size": 294803,
+      "schema": "aafda1d4080d4f0116f92af407bde414e1287d47f304d4efc4fe25ffe43eda4d"
     },
     {
       "account": "auth-any",
       "package": "AuthAny",
       "version": "0.29.0",
-      "archive": "520d8fdd55770635c86ab6098aad117048fa4d215642d786f5015c90eabf375c",
-      "sha256": "e57850f4078a3c7a913b7ee78d49cc167e8f1a0ad395fafdbc6e9c688d87b897",
-      "size": 24265
+      "archive": "f8625472ec9cd1815349d99a6893c88ddb3ed26a8502d7c908ed187999ab7bca",
+      "sha256": "8eef3adc65357073953eb8ce874d1093e045b69d982b7c74fa5eabe8e0983408",
+      "size": 48962
     },
     {
       "account": "db",
       "package": "Db",
       "version": "0.29.0",
-      "archive": "b4497dab1e064a58307e6787a7f65dcca2795f19779fdd7453878c5fc7cbfa07",
-      "sha256": "87436f4eeb3343d3ddd34a7bc6399f0ce4e4689518624ed2a9d2990b01d4872d",
-      "size": 89649
+      "archive": "2b75318bc5fdbc095ade9c917a47590b18661245f04b00ca237bca492430ab97",
+      "sha256": "4b904e65f291d1af6fdc0583413f0e2688850cbe2b5adabc3f72c7bb6f2a505a",
+      "size": 90944
     },
     {
       "account": "nft",
       "package": "Nft",
       "version": "0.29.0",
-      "archive": "1a62e5811b758e5851b06b611af666f8cfcb5c3d0b7b1fb2b5bd0920c853bc35",
+      "archive": "f91eca01fc578aa8a3df275c03e9b9203813b76ce291b16a65b7f85de829384b",
       "sha256": "8ea92db49b61f5c173c146a80fdf07db39d8d59283ebc6a32fa93d2a6e85a03f",
       "size": 137395,
       "schema": "cb4bab55561b34799130b0c5a7c35941d55806714268ffaf0c26d114ca20ed29"
@@ -39,8 +39,8 @@
       "account": "tokens",
       "package": "Tokens",
       "version": "0.29.0",
-      "archive": "49fd0dc5de5c8c25a49b885c7b57fe91f5a66b5958795c53068a4e647d54e1f6",
-      "sha256": "34053ca92c6db95b5c140ebdf9fef6f32958c59be1699f6fd17594924156b509",
+      "archive": "118c1ca68c61367991bb9f4b302b1664006c0fe94a9188694b6bea090e9c8fda",
+      "sha256": "ed6f763c09ccefb69848a650f19f8323a10d7614fd984af77f59970a43031bc8",
       "size": 317883,
       "schema": "55b958431778365bf3f894c512acb2c3521ce70d2f93710b637928a0520b3ec5"
     },
@@ -48,7 +48,7 @@
       "account": "terms",
       "package": "Tokens",
       "version": "0.29.0",
-      "archive": "49fd0dc5de5c8c25a49b885c7b57fe91f5a66b5958795c53068a4e647d54e1f6",
+      "archive": "118c1ca68c61367991bb9f4b302b1664006c0fe94a9188694b6bea090e9c8fda",
       "sha256": "dade9fd9df11b53921975f8b8ed1510fbf830538af8311fed6107b6a985dd41b",
       "size": 149827,
       "schema": "13588139248672378e836a8938dcb46479256cafd9fbacd773cacce27272bd3d"
@@ -57,39 +57,41 @@
       "account": "transact",
       "package": "TransactService",
       "version": "0.29.0",
-      "archive": "9ef41bcd22f5c27ae5d3347d32d2548190ad56634f478a5a0489e00e303bcede",
-      "sha256": "36ec35770c46b8919822a14a8e2c3bc55abf902edb9dd47283b281134f28b70a",
-      "size": 461327
+      "archive": "954c52b778218fba24d24a92822b0e0c91cda37dc78f4be04710136e14da26b6",
+      "sha256": "7e45dc75cef529f115c8f14e4ecbed549d150c6b65635e891e16a9e2f72b36e4",
+      "size": 471102
     },
     {
       "account": "verify-r1",
       "package": "VerifyR1",
       "version": "0.29.0",
-      "archive": "df4b601b96447a07537dcc556e9388e1753b5c44b55f86c29fe390c4d1338862",
-      "sha256": "21f2f0866e815b935df379e016103e086dfdf5185cf49e28cc836dbdac334fdf",
-      "size": 98005
+      "archive": "0eb2cc82d235d5eef495a798d7d4c554c9acb956bbf872e9b65fa3f0cba2979c",
+      "sha256": "3742f83372497da864ac6fcf117da601c715190954e9b3646a5212d195fa86c7",
+      "size": 98340,
+      "checkerHash": "c0328914cb7ee2f6e35f69af287218529136a53b1a4587f4d2bd5649603dd17c"
     },
     {
       "account": "tickets",
       "package": "Tickets",
       "source": "server/tickets.wasm",
-      "sha256": "b631690faf1c3fa83cb38fea1b8a57782edb34eb00e3e3281d4c67de1aa7eec7",
-      "size": 332499,
+      "sha256": "29edd89c809ecb61e5fc1192aaac66959d4fd289698ebccea96c309e66bf1934",
+      "size": 271948,
       "schema": "8479a1a6982daa675e3dfd7cd7a1a9a2e1c7c91fb11495079087a18b34fb4392"
     },
     {
       "account": "tickets+1",
       "package": "Tickets",
       "source": "server/tickets-query.wasm",
-      "sha256": "3941fc45b0da0e99c8eca3787370f3f8f8e2342ecdfe5e00cb143c6f39b12072",
-      "size": 386518
+      "sha256": "099b4a7c322708ed04744e099bab67d2ea8d985143862a42dba3b70eb87a4b90",
+      "size": 386278
     },
     {
       "account": "tickets+255",
       "package": "Tickets",
       "source": "server/tickets-validate.wasm",
-      "sha256": "097a42c3a1b9c7bd8e18271498ff923f29ef0050b640707a187927c5cc824b49",
-      "size": 131398
+      "sha256": "49d713315fed8a64ecfd9661a2f58bbfb4b9cdfe171c736f10ae0d9196b7d125",
+      "size": 131535,
+      "checkerHash": "592762c65ac61d0699f3c3a5cb9d251b985492fcc88cc0e037989a294c35238d"
     }
   ]
 }

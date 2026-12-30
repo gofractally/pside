@@ -1,10 +1,10 @@
 {
-  "source": "1e3e6fce79eb1b64c1ee342475f2fca277cf9aa2",
+  "source": "c5e75eb0c1ba1de6595427fe5c6404efd21f5339",
   "packages": {
     "deps/pside": "bafybeihniiklm3z62ndf7ks2z46ksn6k2rgkdfeueotzpwt3znmvqfsthe",
-    "inputs/debugger": "bafybeid2onhvnyz5ina4seqvetqjpmtrz4wslrfuovkepaszttt5rttp3i",
-    "inputs/simulator": "bafybeiee4q33chzm5pg4b6algkwuu5pcc6jfgaxrsgjd7dzeukngy3dqra",
-    "inputs/test-chain-kit": "bafybeifywe7tsv2yucqdipegpgsmhyhe7347f3hwihahvj3tbqb2ygqz2y"
+    "inputs/debugger": "bafybeiatr24efreqr2wqws4w7wum5cmcipf3fximc5qbbr47j26znkqzse",
+    "inputs/simulator": "bafybeieva6mzre5gtieyebthfiavedo3byxrzuyoejqub2rrqpeqjls55i",
+    "inputs/test-chain-kit": "bafybeiho7mxuy6nfagigzrweepapgia7zhpmqbxwiq6k3pbgdiv3cdu7eu"
   },
   "contracts": {}
 }
