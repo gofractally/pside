@@ -332,8 +332,7 @@ export async function prepareDeployment(files, app) {
     const data = new TextEncoder().encode(JSON.stringify(raw));
     check(!files.has(companion) || equal(files.get(companion),data), "Conflicting output " + companion);
     files.set(companion, data);
-    // The exported interface retains its embedded wrapper and documentation.
-    // Pair the deployable copy of the docs with the *raw* server schema.
+    // Publish notes once, bound to the exact raw schema served by the chain.
     const docs = schema.replace(/\.json$/, ".docs.json");
     if (files.has(docs)) {
       const doc = JSON.parse(UTF8.decode(files.get(docs)));
@@ -353,6 +352,15 @@ export async function prepareDeployment(files, app) {
       Object.keys(mapping).length === Object.keys(app.code).length &&
       Object.entries(mapping).every(([name,sub])=>app.code[name]===sub),
       "The declared code map must match the compiled services.");
+  }
+  // Cargo needs these aliases while compiling the client and CLI. Publish
+  // only the canonical pair after both consumers have used the same bytes.
+  for (const leaf of ["schema.bin", "schema.graphql"]) {
+    const alias = "client-plugin/api/" + leaf;
+    if (!files.has(alias)) continue;
+    const published = files.get("schema/" + leaf);
+    check(published && equal(published, files.get(alias)), "Live schema differs from " + alias);
+    files.delete(alias);
   }
   // Keep the reader's canonical bytes after checking compiled output.
   check(files.has("psibase.json") && !!app.code === !!Object.keys(mapping).length,
@@ -500,16 +508,14 @@ async function emit(project, manifest, log, previewCache, cache) {
         "Wrong service identity in " + path,
       );
     const prefix = "interfaces/" + account + "/";
-    add(prefix + "service.schema.json", embedded);
-    const docs =
-      result.files.get(
-        "schema/" + account.replace(/\+1$/, "-rpc").replace(/\+255$/, "-validate") + ".docs.json",
-      ) ??
-      result.files.get(
-        manifest.artifacts?.find((a) => a.path === path)?.schemas +
-          "/service.schema.docs.json",
-      );
-    if (docs) add(prefix + "service.docs.json", docs);
+    // Server releases retain the digest and module below. Only standalone
+    // artifacts without a deployed server sidecar need a separate export.
+    if (!generated || !path.startsWith("server/")) {
+      add(prefix + "service.schema.json", embedded);
+      const folder = manifest.artifacts?.find((a) => a.path === path)?.schemas;
+      const docs = result.files.get(folder + "/service.schema.docs.json");
+      if (docs) add(prefix + "service.docs.json", docs);
+    }
     const exports = generateBindings(embedded, {
       vectors: true,
       bindings: account.includes("+") ? undefined : project.get("bindings.json"),

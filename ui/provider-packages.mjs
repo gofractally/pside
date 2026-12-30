@@ -6,7 +6,13 @@ const json = b => JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(b));
 const encoder = new TextEncoder();
 const check = (ok, message) => { if (!ok) throw Error(message); };
 const account = /^[a-z][a-z0-9-]{0,23}(?:\+[1-9]\d{0,2})?$/;
-const root = /^(deps|libraries|inputs)\/([^/]+)$/;
+const root = /^(deps|libraries|inputs|ui|tests|rust)\/([^/]+)$/;
+// These paths can also belong to the app. Only an explicit pin converts a
+// directory into a read-only build input. Never mount a project, suite,
+// worker entry, test adapter or served site path through these aliases.
+const sourceRoots = /^(?:ui\/(?:psio|common|shared|vendor)|tests\/(?:vendor|psio)|rust\/vectors)$/;
+const sourceFile = /\.(?:[cm]?[jt]sx?|css|md|txt)$/i;
+const vectorFile = /\.(?:json|bin|md|txt)$/i;
 const hash = /^bafybei[a-z2-7]{51}[aeimquy4]$/;
 const plain = x => x && typeof x === "object" && !Array.isArray(x);
 const validAccount = id => typeof id === "string" && account.test(id) && !/--|-($|\+)/.test(id) && !(Number(id.split("+")[1])>255);
@@ -16,8 +22,10 @@ export function packagePins(lock) {
   const used = new Set();
   for(const [mount, item] of Object.entries(pins)) {
     const [,kind,id] = root.exec(safePath(mount)) || [];
-    check(kind && (kind==="deps" ? validAccount(id) : /^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/.test(id))
-       && !used.has(mount.toLowerCase()), "Invalid or duplicate package mount " + mount);
+    const allowed = kind === "deps" ? validAccount(id)
+      : kind === "libraries" || kind === "inputs" ? /^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/.test(id)
+      : sourceRoots.test(mount);
+    check(allowed && !used.has(mount.toLowerCase()), "Invalid or duplicate package mount " + mount);
     used.add(mount.toLowerCase());
     check(plain(item) && validAccount(item.publisher) && typeof item.handle === "string" && hash.test(item.handle),
           "Invalid publisher or Files folder handle at " + mount);
@@ -77,6 +85,14 @@ export async function folderHandle(files) {
 export async function verifyPackage(mount,pin,tree) {
   const label=mount+" from @"+pin.publisher+" ("+pin.handle+")";
   check(tree.size,"Missing package "+label+". Run psidk deps fetch or select a local provider export.");
+  if (sourceRoots.test(mount)) {
+    for (const file of tree.keys()) {
+      const ok = mount === "rust/vectors" ? vectorFile.test(file)
+        : sourceFile.test(file) || (mount === "ui/vendor" && file === "versions.json");
+      check(ok && !/(^|\/)(?:suite\.json|[^/]*chain\.json|[^/]*\.(?:test|spec)\.[^/]+)$/i.test(file),
+        "Unsupported provider source at " + mount + "/" + file);
+    }
+  }
   const actual=await folderHandle(tree);
   check(actual===pin.handle,"CID mismatch for "+label+"; found "+actual);
 }

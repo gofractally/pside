@@ -98,6 +98,14 @@
       "locations": [
         "https://github.com/gofractally/ipfs/tree/438949b575db9472e9f579616d5fb5f7041c41ef/libraries/xfiles-client-api"
       ]
+    },
+    "libraries/tickets-pass": {
+      "publisher": "tickets",
+      "handle": "bafybeiesoodt4ytkbrivkqq7mrrqavnhm3umrpeizxvfn7dkbix7yltp2q",
+      "revision": "af5503c419264bdb69aad97d6994d4d89caa093f",
+      "locations": [
+        "https://github.com/gofractally/tickets/tree/af5503c419264bdb69aad97d6994d4d89caa093f/libraries/tickets-pass"
+      ]
     }
   }
 }

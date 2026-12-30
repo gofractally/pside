@@ -2,25 +2,14 @@ import { parseArgs } from "node:util";
 import { readTree, createTree } from "./host.mjs";
 import { checkDependencies, dependencyTool } from "./dependency-reads.mjs";
 import {
+  exportInterface,
+  providerContract,
   resolveInterfaces,
   describeCheck,
   readLock,
 } from "./interface-project.mjs";
 import { vendorLibrary, libraryPlan } from "./project-libraries.mjs";
 import { accountName, json } from "./interface-compat.mjs";
-
-function pick(source, id) {
-  accountName(id);
-  for (const name of [
-    "interfaces/" + id + "/service.schema.json",
-    "deps/" + id + "/contract.json",
-    "service/" + id + ".json",
-    id + ".json",
-    "service.schema.json",
-  ])
-    if (source.has(name)) return source.get(name);
-  throw Error("No schema for @" + id + " in the selected folder");
-}
 
 export async function main(argv) {
   const { positionals, values } = parseArgs({
@@ -58,7 +47,7 @@ export async function main(argv) {
   const source = values.source ? await readTree(values.source) : null;
   const target = source
     ? {
-        contract: async (id) => pick(source, id),
+        contract: (id) => providerContract(source, id),
         plugin: async (id) => {
           const data =
             source.get(id + ".wasm") ??
@@ -72,7 +61,7 @@ export async function main(argv) {
         },
         querySchema: async (id) => {
           const data =
-            source.get(id + ".bin") ?? source.get("schema/schema.bin");
+            source.get(id + ".bin") ?? source.get("schema/schema.bin") ?? source.get("schema/live.bin");
           if (!data)
             throw Error(
               "Missing query schema for @" + id + " in the selected folder",
@@ -100,20 +89,13 @@ export async function main(argv) {
     message = describeCheck(report);
   } else if (action === "export") {
     const id = accountName(values.account);
-    const root = "interfaces/" + id + "/";
-    output = new Map(
-      [...input]
-        .filter(([p]) => p.startsWith(root))
-        .map(([p, b]) => [p.slice(root.length), b]),
-    );
-    if (!output.size)
-      throw Error("Choose a built provider folder with interfaces for @" + id);
+    output = await exportInterface(input, id);
     message = "Exported interface @" + id;
   } else {
     const res = await dependencyTool(files, {
       ...values,
       action,
-      from: source ? json(pick(source, values.account)) : undefined,
+      from: source ? json(await providerContract(source, values.account)) : undefined,
     });
     if (action === "list") {
       report = {

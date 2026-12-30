@@ -1106,6 +1106,31 @@ dialog input {
   padding: 2px 0;
   color: var(--accent);
 }
+#audit-checks {
+  overflow: auto;
+  max-height: 52dvh;
+}
+.audit-finding {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  margin-block-end: 6px;
+  line-height: 1.45;
+}
+.audit-finding strong, .audit-finding small {
+  display: block;
+}
+.audit-finding strong {
+  color: var(--accent);
+}
+.audit-finding small {
+  margin-top: 4px;
+  opacity: .8;
+}
+#audit-center,
 #test-center,
 #chain-dialog {
   width: min(780px, 95vw);
@@ -1434,9 +1459,13 @@ dialog input {
   }
 }
 @media (max-width: 810px) {
+  #audit,
   #tests,
   #chain {
     display: none;
+  }
+  #mobile {
+    overflow-x: auto;
   }
   #mobile button {
     white-space: nowrap;
@@ -1444,6 +1473,7 @@ dialog input {
   }
 }
 @media (max-width: 580px) {
+  #audit-center,
   #test-center,
   #chain-dialog {
     padding: 14px;

@@ -6,8 +6,7 @@ mod kit;
 #[cfg(feature = "live")]
 mod live;
 mod meter;
-#[path = "tickets_pass.rs"]
-mod pass;
+use tickets_pass as pass;
 #[cfg(feature = "live")]
 mod psi;
 mod query;

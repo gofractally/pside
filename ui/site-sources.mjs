@@ -41,6 +41,7 @@ export const siteSources = [
   "ai-preview.mjs",
   "ai-capture.mjs",
   "ai-checkout.mjs",
+  "ai-audit.mjs", "audit-project.mjs", "audit-worker.mjs",
   "publish.mjs",
   "deploy-panel.mjs",
   "store-read.mjs",

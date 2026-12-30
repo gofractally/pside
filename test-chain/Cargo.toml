@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
+tickets-pass = { path = "../libraries/tickets-pass" }
 psibase.workspace = true
 psio.workspace = true
 serde.workspace = true

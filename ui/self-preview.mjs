@@ -5,7 +5,16 @@
 // The reader loads Wasm asynchronously. In a worker, install onmessage
 // synchronously so the first build request cannot arrive during that load.
 const workerScope = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
-const projectPlan = workerScope ? undefined : (await import("./app-plan.mjs")).projectPlan;
+// Inspect the published page descriptor without enumerating the Rust crates.
+// A portable release has the Cargo lock but no mounted sources for those crates.
+async function pageDescriptorReader() {
+  const [{readApp},{createReader},{localInput}] = await Promise.all([
+    import("./app-kit.mjs"),import("./reader.mjs"),import("./project.mjs"),
+  ]);
+  const read=createReader(await localInput("reader.wasm"));
+  return files=>readApp(read,files);
+}
+const readPage = workerScope ? undefined : await pageDescriptorReader();
 const decode = new TextDecoder("utf-8", { fatal: true });
 const utf8 = new TextEncoder();
 const limit = 8 * 1024 * 1024;
@@ -349,7 +358,7 @@ async function bundleUI(app,account,modules) {
   } finally {await bundle.close();}
 }
 if(workerScope){
-  self.onmessage=async ({data:{app,account,modules,source,schemas,store,webPin}})=>{
+  self.onmessage=async ({data:{app,account,modules,source,schemas,store,webPins}})=>{
     try {
       let fingerprint;
       if (app==="pside") {
@@ -357,17 +366,20 @@ if(workerScope){
     const inputs=new Map(Object.entries(demoFiles()).map(([path,text])=>[path,utf8.encode(text)]));
         fingerprint=await (await import("./files.mjs")).fingerprint(inputs);
       }
-      if (app==="appstore" && webPin) {
-        // A release carries the pin. Mount only this one verified export
-        // inside the editor worker, never inside the opaque preview.
+      if (app==="appstore" && webPins) {
+        // Only the editor can read verified packages. The sandbox receives
+        // the compiled UI, without access to this cache or any project files.
         const {restoreProviders}=await import("./provider-cache.mjs");
-        const lock=utf8.encode(JSON.stringify({format:1,packages:{"inputs/web":webPin}}));
+        const lock=utf8.encode(JSON.stringify({format:1,packages:webPins}));
         const view=await restoreProviders(new Map([["dependencies.lock",lock]]));
-        const deps=view.get("inputs/web/deps.json");
-        if (!deps) throw Error("Missing web input inputs/web/deps.json");
-        if ([...source.values(),...schemas.values(),deps].reduce((n,b)=>n+b.length,0)>limit)
+        for (const [mount,path] of [["inputs/web","deps.json"],["ui/common","preferences.ts"]]) {
+          if (!webPins[mount]) continue;
+          const name=mount+"/"+path, bytes=view.get(name);
+          if (!bytes) throw Error("Missing web input "+name);
+          source.set(name,bytes);
+        }
+        if ([...source.values(),...schemas.values()].reduce((n,b)=>n+b.length,0)>limit)
           throw Error("UI preview exceeds 8 MiB.");
-        source.set("inputs/web/deps.json",deps);
       }
       self.postMessage(app==="appstore" ? await bundleStore(source,schemas,store)
         : {code:await bundleUI(app,account,modules),fingerprint});
@@ -415,10 +427,10 @@ export function selfPreview(frame, result, app, b64, error, project) {
   }
   if(!assets.has("icon.svg")&&result.files.has("appstore/img/icon.svg"))assets.set("icon.svg",result.files.get("appstore/img/icon.svg"));
   const source = new Map(), schemas = new Map();
-  let store, webPin;
+  let store, webPins;
   if (app==="appstore") {
     // Prefer the exact source snapshot used to build the live schema. Only
-    // pass the UI and its single pinned vendor input into the preview worker.
+    // pass the UI and the pinned web inputs into the preview worker.
     let snapshot = project;
     if (result.files.has("source/app.toml")) {
       snapshot = new Map();
@@ -426,7 +438,7 @@ export function selfPreview(frame, result, app, b64, error, project) {
         if (path.startsWith("source/")) snapshot.set(path.slice(7),data);
     }
     if (!snapshot) throw Error("Missing App Store preview source.");
-    const {account,pages} = projectPlan(snapshot).app;
+    const {account,pages} = readPage(snapshot);
     if (account !== result.account || !pages?.entry?.startsWith("ui/") || !snapshot.has(pages.entry))
       throw Error("Invalid App Store preview entry.");
     store = {account,pages:{entry:pages.entry}};
@@ -437,8 +449,13 @@ export function selfPreview(frame, result, app, b64, error, project) {
       source.set(name,data);
     }
     const lock=snapshot.get("dependencies.lock");
-    if (lock) webPin=JSON.parse(decode.decode(lock)).packages?.["inputs/web"];
-    if (!webPin && !source.has("inputs/web/deps.json")) throw Error("Missing web input inputs/web/deps.json");
+    if (lock) {
+      const packages=JSON.parse(decode.decode(lock)).packages;
+      for (const mount of ["inputs/web","ui/common"]) {
+        if (packages?.[mount]) (webPins??={})[mount]=packages[mount];
+      }
+    }
+    if (!webPins?.["inputs/web"] && !source.has("inputs/web/deps.json")) throw Error("Missing web input inputs/web/deps.json");
     for (const key of ["schema/live.bin","schema/live.graphql"]) {
       const data=result.files.get(key);
       if (!(data instanceof Uint8Array)) throw Error("Missing App Store preview schema.");
@@ -459,6 +476,6 @@ export function selfPreview(frame, result, app, b64, error, project) {
     catch(e){error(e.message);}
   };
   worker.onerror=()=>fail("Preview worker stopped.");
-  worker.postMessage(app==="appstore" ? {app,source,schemas,store,webPin} : {app,account:result.account,modules:assets});
+  worker.postMessage(app==="appstore" ? {app,source,schemas,store,webPins} : {app,account:result.account,modules:assets});
   return stop;
 }

@@ -97,6 +97,68 @@ function serviceSchema(value, account) {
   );
   return schema;
 }
+// A release stores its service envelope in the linked Wasm. Reconstitute
+// the portable, self-contained interface only on an explicit export.
+// No module is instantiated and no path outside the code map is followed.
+export async function exportInterface(files, id) {
+  const root = "interfaces/" + accountName(id) + "/";
+  const result = subtree(files, root.slice(0, -1));
+  const receipt = result.get("interface.json");
+  assert(receipt, "Missing interface receipt for @" + id);
+  const info = json(receipt);
+  const path = info.module;
+  assert(info.format === 1 && info.account === id && typeof path === "string",
+    "Invalid interface receipt for @" + id);
+  if (!path.startsWith("server/")) {
+    assert(result.has("service.schema.json") &&
+      await sha256(result.get("service.schema.json")) === info.schema,
+      "Invalid detached schema for @" + id);
+    return result;
+  }
+  const manifest = json(files.get("psibase.json"));
+  assert(/^server\/[a-z0-9-]+\.wasm$/.test(path) &&
+    Object.hasOwn(manifest.code ?? {}, path) && manifest.account + manifest.code[path] === id,
+    "Wrong service mapping for @" + id);
+  const wasm = files.get(path);
+  assert(wasm && await sha256(wasm) === info.wasm, "Changed module " + path);
+  const { extractSchemas } = await import("./schema.mjs");
+  const envelope = extractSchemas(wasm).get("service.schema.json");
+  assert(envelope && await sha256(envelope) === info.schema, "Invalid reflection in " + path);
+  const deployed = files.get(path.slice(0, -5) + ".schema.json");
+  assert(deployed && JSON.stringify(json(deployed)) === JSON.stringify(serviceSchema(json(envelope), id)),
+    "Deployment schema differs from " + path);
+  const restore = (key, data) => {
+    const detached = result.get(key);
+    assert(!detached || (data && detached.length === data.length && data.every((b,i) => b === detached[i])),
+      "Conflicting interface file " + root + key);
+    if (data) result.set(key, data);
+  };
+  restore("service.schema.json", envelope);
+  // Cargo calls its +255 profile "-validate". Units use the account suffix.
+  const stem = id.replace(/\+1$/, "-rpc");
+  const docs = files.get("schema/" + stem + ".docs.json") ??
+    files.get("schema/" + stem.replace(/\+255$/, "-validate") + ".docs.json");
+  let rebound;
+  if (docs) {
+    const record = json(docs);
+    assert(record.format === "psibase.api-docs" && record.version === 1 && record.service === id &&
+      record.schemaSha256 === await sha256(deployed), "Documentation differs from @" + id);
+    rebound = pack({...record, schemaSha256: info.schema});
+  }
+  restore("service.docs.json", rebound);
+  return result;
+}
+
+export async function providerContract(files, id) {
+  const root = "interfaces/" + accountName(id) + "/";
+  if (files.has(root + "interface.json"))
+    return (await exportInterface(files, id)).get("service.schema.json");
+  for (const path of [root + "service.schema.json", "contract.json", contractPath(id),
+    "service/" + id + ".json", id + ".json", "service.schema.json"])
+    if (files.has(path)) return files.get(path);
+  throw Error("No schema for @" + id + " in the selected folder");
+}
+
 async function installed(network, files) {
   if (network) return (await import("./store-read.mjs")).networkContracts(network);
   assert(files, "Choose a provider export or network to pin an interface");

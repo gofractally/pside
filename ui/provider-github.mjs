@@ -7,7 +7,7 @@ const transferLimit = 96 << 20;
 const maxRequests = 2048;
 const parallel = 6;
 const check = (ok, message) => { if (!ok) throw Error(message); };
-const publicTree = /^https:\/\/github\.com\/([a-zA-Z0-9][a-zA-Z0-9-]{0,38})\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99})\/tree\/([a-f0-9]{40})\/((?:deps|inputs|libraries)\/[a-zA-Z][a-zA-Z0-9_+-]{0,62})$/;
+const publicTree = /^https:\/\/github\.com\/([a-zA-Z0-9][a-zA-Z0-9-]{0,38})\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99})\/tree\/([a-f0-9]{40})\/((?:deps|inputs|libraries)\/[a-zA-Z][a-zA-Z0-9_+-]{0,62}|ui\/(?:vendor|common|psio|shared)|tests\/(?:vendor|psio)|rust\/vectors)$/;
 export function githubLocation(pin, mount) {
   for (const location of pin.locations ?? []) {
     const match = publicTree.exec(location);

@@ -65,7 +65,9 @@ interface Dependency {name:string; methods?:string[]; sources?:string[]; reason?
 interface Example {name:string; folder:string; files:string[]; source?: { repository?:string; commit?:string; fingerprint:string }}
 type FileItem = { path:string; name:string; role?:string; generated?:boolean; target?:boolean };
 type Controls = Record<"tests" | "mobile-tests" | "test-close" | "test-stop" | "test-run", HTMLButtonElement> &
-  Record<"test-center", HTMLDialogElement> &
+  Record<"audit" | "mobile-audit" | "audit-run" | "audit-stop" | "audit-close", HTMLButtonElement> &
+  Record<"audit-summary" | "audit-project" | "audit-checks", HTMLElement> &
+  Record<"test-center" | "audit-center", HTMLDialogElement> &
   Record<"test-project" | "test-checks" | "test-summary", HTMLElement> &
   Record<"project" | "implementation" | "test-user" | "debug-source" | "debug-user" | "debug-kind" | "op-branch" | "dev-history" | "verify-mode" | "binding" | "build-threads" | "chain-source" | "chain-filter" | "ai-mode" | "ai-budget" | "starter-type" | "git-ref" | "git-base" | "git-access" | "git-shared" | "git-shared-branch" | "gh-permission" | "gh-pick" | "gh-compare" | "git-path" | "git-start" | "deploy-account", HTMLElementTagNameMap["select"]> &
   Record<"new-project" | "lab" | "chain" | "open" | "save" | "build" | "deploy" | "mobile-chain" | "add" | "app-view" | "file-view" | "restore" | "debug-open" | "ai-open" | "vim" | "settings" | "rename" | "remove" | "clear" | "widen" | "ui-test" | "rerun" | "export" | "wallet" | "reset-lab" | "debug-close" | "debug-run" | "debug-over" | "debug-into" | "debug-out" | "debug-back" | "debug-stop" | "git" | "github-view" | "explore" | "verify" | "op-close" | "op-access" | "op-scan" | "op-bulk" | "op-more" | "op-next-branches" | "op-folder" | "op-git" | "op-stop" | "op-confirm" | "dev-close" | "dev-read" | "dev-verify" | "dev-fork" | "dev-original" | "fork-cancel" | "fork-create" | "verify-close" | "verify-run" | "verify-download" | "verify-open" | "close-settings" | "clean-build" | "clear-cache" | "chain-edit" | "chain-run" | "chain-download" | "ai-reset" | "ai-keep" | "ai-discard" | "ai-connect" | "ai-refresh" | "ai-folder" | "ai-check" | "ai-apply" | "ai-inspect" | "ai-ask" | "ai-copy" | "ai-back" | "ai-submit" | "ai-stop" | "try-sample" | "copy-prompt" | "use-reply" | "git-local" | "git-remote" | "git-new" | "git-publish" | "git-merge" | "git-rebase" | "git-compare" | "git-request" | "git-create" | "git-manage" | "git-available" | "git-send" | "git-copy" | "git-receive" | "commit-btn" | "pin" | "git-changes" | "bundle" | "receipt" | "gh-open-project" | "gh-folder" | "gh-local" | "gh-retry" | "gh-forget" | "gh-connect" | "gh-discover" | "gh-more" | "gh-browse" | "gh-full-fetch" | "gh-full-open" | "gh-full-push" | "gh-fetch" | "gh-unlink" | "gh-mode" | "gh-refresh" | "gh-settings" | "gh-more-branches" | "gh-track" | "gh-use" | "gh-older" | "gh-copy" | "gh-import" | "gh-new-branch" | "gh-update" | "gh-open" | "gh-link" | "gh-push" | "git-more" | "git-op-cancel" | "git-op-ok" | "gh-cancel" | "gh-confirm" | "close" | "edit-listing" | "check-accounts" | "manage-accounts" | "new-account" | "switch-account" | "rebind" | "apply", HTMLElementTagNameMap["button"]> &
@@ -624,6 +626,9 @@ function box(title: string, info: string) {
   $("frame").replaceChildren(d);
 }
 function invalidate() {
+  stopAudit();
+  auditChecks.replaceChildren();
+  if (auditCenter.open) auditCenter.close();
   stopTests();
   testChecks.replaceChildren();
   testStatus("Run all browser tests and local chain scenarios in this project.");
@@ -1394,6 +1399,89 @@ interface TestRuntime {
     signal:AbortSignal; log:(line:string)=>void; artifacts?:Tree;
   }) => Promise<TestReport>;
 }
+interface AuditFinding {
+  rule:string; path:string; line:number; severity:string; message:string; why:string; generated?:boolean;
+}
+interface AuditRuntime {
+  auditProject(files:Tree, options:{signal:AbortSignal; release?:Tree}):Promise<{
+    blocking:number; warnings:number; omitted:number; skipped:number; findings:AuditFinding[];
+  }>;
+}
+const auditCenter = $("audit-center"), auditChecks = $("audit-checks"), auditStatus = $("audit-summary");
+let auditJob:AbortController | undefined;
+function stopAudit() {
+  if (!auditJob) return;
+  auditJob.abort();
+  auditJob = undefined;
+  $("audit-run").disabled = false;
+  $("audit-stop").disabled = true;
+  auditStatus.textContent = "Stopped";
+}
+function showFindings(items:AuditFinding[], release?:Tree) {
+  let next = 0;
+  const more = node("button", "Show more");
+  more.onclick = append;
+  function append() {
+    more.remove();
+    for (const item of items.slice(next, next + 100)) {
+      const {path, line, severity, rule} = item;
+      const button = node("button", "", "audit-finding");
+      button.dataset.path = path;
+      button.append(node("strong", severity + " · " + rule + " · " + path + ":" + line),
+        node("span", item.message), node("small", item.why));
+      button.onclick = () => {
+        const bytes = (item.generated ? release : files)?.get(path);
+        if (!bytes || (item.generated && release !== built?.files)) return;
+        const offset = line > 1 && textFile(path)
+          ? text(bytes).split("\n").slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0) : 0;
+        auditCenter.close();
+        openFile(path, true, !!item.generated, offset);
+        if (matchMedia("(pointer: fine)").matches) (vimEditor || edit).focus();
+      };
+      auditChecks.append(button);
+      ++next;
+    }
+    if (next < items.length) auditChecks.append(more);
+  }
+  append();
+}
+async function runAudit() {
+  if (auditJob) return;
+  const job = auditJob = new AbortController();
+  $("audit-run").disabled = true;
+  $("audit-stop").disabled = false;
+  auditChecks.replaceChildren();
+  auditStatus.textContent = "Checking project and dependencies…";
+  try {
+    if (!await refreshProviders()) return;
+    const source = new Map(files), build = built, module = "./audit-project.mjs";
+    const runtime:AuditRuntime = await import(module);
+    const release = build && await treeId(thinProject(source)) === build.tree ? build.files : undefined;
+    const result = await runtime.auditProject(source, {signal:job.signal, release});
+    if (job.signal.aborted) return;
+    auditStatus.textContent = (release ? "Project and release" : "Project") + " · " +
+      result.blocking + " blocking · " + result.warnings + (result.warnings === 1 ? " warning · " : " warnings · ") + result.skipped + " skipped" +
+      (result.omitted ? " · " + result.omitted + " omitted" : "");
+    showFindings(result.findings, release);
+  } catch (error) {
+    if (!job.signal.aborted) auditStatus.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (auditJob === job) {
+      auditJob = undefined;
+      $("audit-run").disabled = false;
+      $("audit-stop").disabled = true;
+    }
+  }
+}
+$("audit").onclick = $("mobile-audit").onclick = () => {
+  $("audit-project").textContent = projectName();
+  auditCenter.showModal();
+  void runAudit();
+};
+$("audit-close").onclick = () => auditCenter.close();
+auditCenter.onclose = $("audit-stop").onclick = stopAudit;
+$("audit-run").onclick = runAudit;
+
 const testCenter = $("test-center"), testChecks = $("test-checks");
 let testJob: AbortController | undefined;
 const testStatus = (message:string, state = "") => {
