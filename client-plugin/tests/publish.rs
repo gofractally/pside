@@ -23,8 +23,8 @@ struct Host {
     writes: Vec<(String, Vec<u8>)>,
     quota: Vec<u64>,
     folder: Option<Folder>,
-    approvals: Vec<(u64, String, String)>,
-    cards: Vec<(u64, String, String, appstore_client_api::Listing)>,
+    approvals: Vec<(String, String)>,
+    cards: Vec<(String, String, appstore_client_api::Listing)>,
     profile: Option<Vec<u8>>,
     denied: bool,
     store_error: Option<String>,
@@ -161,6 +161,7 @@ impl Host {
                         assert_eq!(a.handle, 44);
                         self.submitted += 1;
                         to_pssz(&Applied {
+                            answers: None,
                             id: "applied".into(),
                             block: None,
                         })
@@ -249,7 +250,7 @@ fn files_grant_and_app_store_release_use_the_exact_snapshot() {
     );
     Host::login("alice");
     assert_eq!(from_pssz::<String>(&h.publish().unwrap()).unwrap(), cid);
-    assert_eq!(h.approvals, [(44, NAME.into(), cid)]);
+    assert_eq!(h.approvals, [(NAME.into(), cid)]);
     assert_eq!((h.opened, h.submitted, h.dropped), (1, 1, 0));
 }
 
@@ -595,7 +596,6 @@ fn publication_matches_the_profile_in_the_exact_staged_release() {
     assert_eq!(
         h.cards[1],
         (
-            44,
             NAME.to_string(),
             cid.to_string(),
             appstore_client_api::Listing {

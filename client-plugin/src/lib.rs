@@ -546,16 +546,12 @@ async fn activate(account: String, name: String, listing: Option<Listing>) -> Re
     let store = appstore_client_api::api::Proxy(Remote::new("appstore"));
     let decision = if let Some(modules) = modules {
         store
-            .request_install(tx.handle(), name, cid.clone(), listing, modules)
+            .request_install(name, cid.clone(), listing, modules)
             .await
     } else {
         match listing {
-            Some(card) => {
-                store
-                    .request_listing(tx.handle(), name, cid.clone(), card)
-                    .await
-            }
-            None => store.request_release(tx.handle(), name, cid.clone()).await,
+            Some(card) => store.request_listing(name, cid.clone(), card).await,
+            None => store.request_release(name, cid.clone()).await,
         }
     };
     if let Err(error) = decision {

@@ -375,7 +375,6 @@ impl ApiHandler for Give {
         let ready = async {
             if !wallet
                 .request_payment(
-                    tx.handle(),
                     PSI,
                     written,
                     wallet::Address::own(&user),
