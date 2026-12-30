@@ -2,6 +2,7 @@ import { createMeter, combineMeasurements } from "./performance.mjs";
 import { buildThreads } from "./build-jobs.mjs";
 import { runChain } from "./chain.mjs";
 import { fingerprint } from "./files.mjs";
+import { thinProject, workingProject } from "./provider-packages.mjs";
 const decode = (bytes) => new TextDecoder().decode(bytes);
 function base64(bytes) {
   let s = "";
@@ -295,7 +296,8 @@ export function testSession() {
   ) {
     const started = performance.now();
     log("Reading project files…");
-    const hash = await fingerprint(files);
+    files = await workingProject(files);
+    const hash = await fingerprint(thinProject(files));
     signal.throwIfAborted();
     const result = {
       hash,

@@ -2,6 +2,10 @@
 // plugin, config file, module or script is executed by the worker or editor.
 // Only the opaque sandbox runs the resulting code. It has no Home message
 // bridge, account, credentials, real repositories or access to app storage.
+// The reader loads Wasm asynchronously. In a worker, install onmessage
+// synchronously so the first build request cannot arrive during that load.
+const workerScope = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
+const projectPlan = workerScope ? undefined : (await import("./app-plan.mjs")).projectPlan;
 const decode = new TextDecoder("utf-8", { fatal: true });
 const utf8 = new TextEncoder();
 const limit = 8 * 1024 * 1024;
@@ -253,7 +257,7 @@ function demoStore() {
 // The production bundle inlines CommonApi. Recompile a copy with explicit
 // in-memory adapters instead of rewriting the emitted JavaScript or loading
 // an untrusted plugin. No code from the project runs in this worker.
-async function bundleStore(source, schemas) {
+async function bundleStore(source, schemas, store) {
   const {buildAppStoreUI} = await import("./appstore-web.mjs");
   const project = new Map(source);
   const put = (path, text) => project.set("ui/" + path, utf8.encode(text));
@@ -262,13 +266,13 @@ async function bundleStore(source, schemas) {
     "export const clientPlugin=()=>demo.plugin, readDeveloper=demo.readDeveloper;" +
     ["categories","featured","apps","app","reviews"].map(name =>
       'export const '+name+'Query=demo.query("'+name+'");').join(""));
-  use("src/main.tsx", text => text.replace('"@psibase/common-lib"', '"./sandbox"'));
+  use(store.pages.entry.slice(3), text => text.replace('"@psibase/common-lib"', '"./sandbox"'));
   use("src/app.tsx", text => text.replace(/"@\/generated\/\w+\.pql"/g, '"./sandbox"'));
   put("shared/components/theme-provider.tsx", "export const ThemeProvider=({children})=>children;");
   put("shared/components/account-menu/index.ts", 'export const AccountMenu=()=>"@demo";');
   put("shared/hooks/use-connect-account.ts", "export const useConnectAccount=()=>({mutate(){}});");
   put("reader/store-read.mjs", 'export {readDeveloper} from "../src/sandbox";');
-  const compiled = await buildAppStoreUI(project, schemas);
+  const compiled = await buildAppStoreUI(project, schemas, undefined, store);
   const code = compiled.get("site/app.js");
   if (code.length > limit) throw Error("UI preview is too large.");
   return { code: decode.decode(code), style: compiled.get("site/app.css") };
@@ -344,15 +348,28 @@ async function bundleUI(app,account,modules) {
     return code;
   } finally {await bundle.close();}
 }
-if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
-  self.onmessage=async ({data:{app,account,modules,source,schemas}})=>{
+if(workerScope){
+  self.onmessage=async ({data:{app,account,modules,source,schemas,store,webPin}})=>{
     try {
       let fingerprint;
       if (app==="pside") {
-        const inputs=new Map(Object.entries(demoFiles()).map(([path,text])=>[path,utf8.encode(text)]));
+        const {projectPlan}=await import("./app-plan.mjs");
+    const inputs=new Map(Object.entries(demoFiles()).map(([path,text])=>[path,utf8.encode(text)]));
         fingerprint=await (await import("./files.mjs")).fingerprint(inputs);
       }
-      self.postMessage(app==="appstore" ? await bundleStore(source,schemas)
+      if (app==="appstore" && webPin) {
+        // A release carries the pin. Mount only this one verified export
+        // inside the editor worker, never inside the opaque preview.
+        const {restoreProviders}=await import("./provider-cache.mjs");
+        const lock=utf8.encode(JSON.stringify({format:1,packages:{"inputs/web":webPin}}));
+        const view=await restoreProviders(new Map([["dependencies.lock",lock]]));
+        const deps=view.get("inputs/web/deps.json");
+        if (!deps) throw Error("Missing web input inputs/web/deps.json");
+        if ([...source.values(),...schemas.values(),deps].reduce((n,b)=>n+b.length,0)>limit)
+          throw Error("UI preview exceeds 8 MiB.");
+        source.set("inputs/web/deps.json",deps);
+      }
+      self.postMessage(app==="appstore" ? await bundleStore(source,schemas,store)
         : {code:await bundleUI(app,account,modules),fingerprint});
     }
     catch(error){self.postMessage({error:error.message});}
@@ -398,14 +415,30 @@ export function selfPreview(frame, result, app, b64, error, project) {
   }
   if(!assets.has("icon.svg")&&result.files.has("appstore/img/icon.svg"))assets.set("icon.svg",result.files.get("appstore/img/icon.svg"));
   const source = new Map(), schemas = new Map();
+  let store, webPin;
   if (app==="appstore") {
-    for (const [path,data] of (project || result.files)) {
-      const name = project ? path : path.replace(/^source\//,"");
-      if (!name.startsWith("ui/")) continue;
+    // Prefer the exact source snapshot used to build the live schema. Only
+    // pass the UI and its single pinned vendor input into the preview worker.
+    let snapshot = project;
+    if (result.files.has("source/app.toml")) {
+      snapshot = new Map();
+      for (const [path,data] of result.files)
+        if (path.startsWith("source/")) snapshot.set(path.slice(7),data);
+    }
+    if (!snapshot) throw Error("Missing App Store preview source.");
+    const {account,pages} = projectPlan(snapshot).app;
+    if (account !== result.account || !pages?.entry?.startsWith("ui/") || !snapshot.has(pages.entry))
+      throw Error("Invalid App Store preview entry.");
+    store = {account,pages:{entry:pages.entry}};
+    for (const [name,data] of snapshot) {
+      if (!name.startsWith("ui/") && name !== "inputs/web/deps.json") continue;
       bytes+=data.length;
       if (bytes>limit) throw Error("UI preview exceeds 8 MiB.");
       source.set(name,data);
     }
+    const lock=snapshot.get("dependencies.lock");
+    if (lock) webPin=JSON.parse(decode.decode(lock)).packages?.["inputs/web"];
+    if (!webPin && !source.has("inputs/web/deps.json")) throw Error("Missing web input inputs/web/deps.json");
     for (const key of ["schema/live.bin","schema/live.graphql"]) {
       const data=result.files.get(key);
       if (!(data instanceof Uint8Array)) throw Error("Missing App Store preview schema.");
@@ -426,6 +459,6 @@ export function selfPreview(frame, result, app, b64, error, project) {
     catch(e){error(e.message);}
   };
   worker.onerror=()=>fail("Preview worker stopped.");
-  worker.postMessage(app==="appstore" ? {app,source,schemas} : {app,account:result.account,modules:assets});
+  worker.postMessage(app==="appstore" ? {app,source,schemas,store,webPin} : {app,account:result.account,modules:assets});
   return stop;
 }

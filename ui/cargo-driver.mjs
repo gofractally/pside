@@ -343,7 +343,7 @@ export function mountInput(fs, file, data, attempt) {
     },
   });
 }
-async function mount(fs, graph, projectRoot, attempt) {
+async function mount(fs, graph, projectRoot, attempt, platform) {
   for (const lib of bootstrap)
     fs.writeFile(
       "/sysroot/lib/rustlib/" + target + "/lib/" + lib,
@@ -367,11 +367,11 @@ async function mount(fs, graph, projectRoot, attempt) {
         );
         safePath(path.slice(1));
         paths.add(path);
-        if (attempt.prefetch && !attempt.prefetch.has(sha256)) {
+        if (!platform?.has(path) && attempt.prefetch && !attempt.prefetch.has(sha256)) {
           mountInput(fs, file, null, attempt);
           continue;
         }
-        const raw = await read("files/" + sha256);
+        const raw = platform?.get(path) ?? await read("files/" + sha256);
         failUnless(
           raw.length === size && (await sha(raw)) === sha256,
           "Damaged Cargo SDK input " + path,
@@ -385,7 +385,7 @@ async function mount(fs, graph, projectRoot, attempt) {
 // Only these files enter the compiler filesystem. The preview cache uses
 // exactly the same predicate, including files read by Rust macros.
 export const isCargoSource = (path) =>
-  /^(?:Cargo\.toml$|app\.toml$|pside\.lock$|dependencies\.lock$|[a-z][a-z0-9]*_package\.rs$|tests\/.+\.rs$|(?:services|shared|client|cli|core|verify|service|query-service|client-plugin|cli-view|libraries|deps)\/)/.test(
+  /^(?:Cargo\.toml$|app\.toml$|pside\.lock$|dependencies\.lock$|platform\.lock$|[a-z][a-z0-9]*_package\.rs$|tests\/.+\.rs$|(?:services|shared|client|cli|core|verify|service|query-service|client-plugin|cli-view|libraries|deps)\/)/.test(
     path,
   );
 export async function loadClang(load = bytes) {
@@ -401,12 +401,14 @@ export async function cargoDriver(project, log = () => {}, attempt = {}, cache, 
   // release cache entries, even if a caller accidentally passed a cache.
   if (debugCrates) cache = undefined;
   const tools = await cargoTools();
-  const graph = JSON.parse(text.decode(await read("manifest.json")));
+  const { platformGraph } = await import("./platform-browser.mjs");
+  const base = JSON.parse(text.decode(await read("manifest.json")));
+  const { graph, inputs: platform } = await platformGraph(project, base, log);
   const units = await resolveUnits(project, graph, tools);
   const { app:{account} } = projectPlan(project);
   const projectRoot = "/work/"+account[0].toUpperCase()+account.slice(1);
   return lockedDriver({
-    project, projectRoot, graph, units, tools, log, attempt, cache, debugCrates, account,
+    project, projectRoot, graph, platform, units, tools, log, attempt, cache, debugCrates, account,
   });
 }
 
@@ -419,7 +421,7 @@ export function canShareCompiler(host) {
 }
 
 export async function lockedDriver({
-  project, projectRoot, graph, units, tools, log, attempt = {}, cache, debugCrates,
+  project, projectRoot, graph, platform, units, tools, log, attempt = {}, cache, debugCrates,
   account, source = isCargoSource,
 }) {
   const fs = volume();
@@ -428,7 +430,7 @@ export async function lockedDriver({
     : graph.files.length;
   log("Cargo  Loading " + count + " of " + graph.files.length + " locked SDK inputs");
   const [, compilerBytes] = await Promise.all([
-    mount(fs, graph, projectRoot, attempt),
+    mount(fs, graph, projectRoot, attempt, platform),
     bytes("rust/rustc.wasm").then(async (b) => {
       failUnless(
         (await sha(b)) === graph.compilerSha256,

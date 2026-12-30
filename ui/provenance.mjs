@@ -44,12 +44,13 @@ export async function checkSDK(files, read = localInput) {
   return actual.sdk;
 }
 export async function record(files, result, commit, tree, sdk) {
+  const {thinProject} = await import("./provider-packages.mjs");
   if (!/^[a-f0-9]{40}$/.test(commit) || !/^[a-f0-9]{40}$/.test(tree))
     throw Error("A full Git commit and tree ID are required.");
   return {
     format: 1,
     account: result.account,
-    source: { git: "sha1", commit, tree, files: await fingerprint(files) },
+    source: { git: "sha1", commit, tree, files: await fingerprint(thinProject(files)) },
     profile: profile(files),
     sdk,
     release: await fingerprint(result.files),

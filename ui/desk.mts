@@ -7,6 +7,8 @@ import { attachDebugger } from "./debug-panel.mjs";
 import { attachCapture } from "./ai-capture.mjs";
 import { attachAssistant } from "./ai-panel.mjs";
 import { missingExports, showDependencies } from "./dependencies.mjs";
+import { openProviders } from "./provider-cache.mjs";
+import { thinProject, packageEntries } from "./provider-packages.mjs";
 import {
   apiCatalog,
   showApi,
@@ -60,7 +62,7 @@ interface Imported {gitRepo:Repo; link?:Remote}
 interface Stored {files?:Tree; repo?:Repo; version?:string}
 interface Build {fixture?:{passes?:boolean};selfHost?:string;checkedService?:{efficiency?:Efficiency};account:string; name:string; preview?:Uint8Array; files:Tree; sdk?:string; tree:string; hash:string}
 interface Dependency {name:string; methods?:string[]; sources?:string[]; reason?:string}
-interface Example {name:string; folder:string; files:string[]; source?: { repository:string; commit:string; fingerprint:string }}
+interface Example {name:string; folder:string; files:string[]; source?: { repository?:string; commit?:string; fingerprint:string }}
 type FileItem = { path:string; name:string; role?:string; generated?:boolean; target?:boolean };
 type Controls = Record<"tests" | "mobile-tests" | "test-close" | "test-stop" | "test-run", HTMLButtonElement> &
   Record<"test-center", HTMLDialogElement> &
@@ -135,6 +137,38 @@ let files: Tree = new Map(),
   pending = false,
   loading = 0,
   saveJob: number | undefined;
+// Keep a read-only, in-memory dependency view. Save only project-owned
+// files, even while a lock is being edited and temporarily invalid. Use
+// mounts from the last verified resolution, never newly typed mount names.
+let providerRoots: string[] = [];
+let providerLocks = new Map<string,Uint8Array>();
+function isProvider(path: string) {
+  return providerRoots.some(prefix => path.startsWith(prefix));
+}
+function sourceCopy(): Tree {
+  return new Map([...files].filter(([path]) => !isProvider(path)));
+}
+function noteProviders() {
+  providerRoots = packageEntries(files).map(([path]) => path + "/");
+  providerLocks = new Map([...files].filter(([path]) =>
+    /(^|\/)dependencies\.lock$/.test(path) && !isProvider(path)));
+}
+async function refreshProviders() {
+  const local = sourceCopy();
+  const locks = [...local.keys()].filter(path => /(^|\/)dependencies\.lock$/.test(path));
+  if (locks.length === providerLocks.size &&
+      locks.every(key => providerLocks.get(key) === local.get(key)) && !missingExports(files).size) return true;
+  const start = revision;
+  const resolved: Tree = await openProviders(local);
+  if (start !== revision) return false;
+  const reread = !generatedPath && (isProvider(active) || files.get(active) !== resolved.get(active));
+  files = resolved;
+  noteProviders();
+  if (reread || (!generatedPath && isProvider(active)))
+    openFile(files.has(active) ? active : "app.toml", false);
+  tree();
+  return true;
+}
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open("pside-sources", 1);
   request.onupgradeneeded = () => request.result.createObjectStore("projects");
@@ -192,15 +226,16 @@ async function refreshBranch() {
   const current = repo,
     at = revision;
   if (!current) return branch(true);
-  const id = await workingTreeId(current,files);
+  const id = await workingTreeId(current,sourceCopy());
   if (at === revision && current === repo) branch(id !== current.tree);
 }
 // The active head can stay the same through a checkout or fetch. Compare the
 // repository generation as well before updating objects, refs and working files.
 // A second tab can never silently replace this project's commit history.
 async function saveCommit(key: string, next: Repo, previous: Repo | null | undefined, copy: Tree, sync?: Sync, opening?: Opening) {
-  const db = await database;
   const editing = workspace === key, write = crypto.randomUUID(), currentRevision = revision;
+  const saved: Tree = thinProject(await openProviders(copy));
+  const db = await database;
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("projects", "readwrite"),
       store = tx.objectStore("projects");
@@ -226,7 +261,7 @@ async function saveCommit(key: string, next: Repo, previous: Repo | null | undef
       // A new GitHub checkout, its history and its name become visible together.
       if (opening) store.put({ ...names?.result, [key]: opening.name }, listKey(opening.owner));
       store.put(write, generationKey(key));
-      store.put(copy, key);
+      store.put(saved, key);
       if (sync?.after) store.put(sync.after, remoteKey(key, sync.after.localBranch));
       writeRepo(store, repoKey(key), {...next,writeID:write}, prior.result);
     };
@@ -279,6 +314,8 @@ async function rememberRemote(key: string, before: Remote|undefined, next?: Remo
 async function addWorkspace(name: string, copy: Tree, imported?: Imported, signal?: AbortSignal, owner?: string|null) {
   const id = (owner ? privatePrefix + owner + ":" : "user-") + crypto.randomUUID();
   const opening = imported?.gitRepo && {name, signal, owner};
+  copy = thinProject(await openProviders(copy));
+  signal?.throwIfAborted();
   checkOwner(id);
   if (imported?.gitRepo) {
     await saveCommit(id, imported.gitRepo, undefined, copy, undefined, opening);
@@ -378,7 +415,7 @@ function drawHistory() {
     $("commits").append(row);
   }
 }
-const currentGit=()=>({key:workspace,files,repo,revision});
+const currentGit=()=>({key:workspace,files:sourceCopy(),repo,revision});
 async function checkLocal(local: Local,signal: AbortSignal){
  signal.throwIfAborted();
  if(!sameRepo(await stored(repoKey(local.key)),local.repo)||workspace!==local.key||repo!==local.repo||revision!==local.revision)throw Error("The repository changed. Reopen Git history.");
@@ -467,7 +504,7 @@ $("commit").onsubmit = async (e) => {
   const at = revision,
     key = workspace,
     previous = repo,
-    copy = new Map(files);
+    copy = sourceCopy();
   try {
     const next = await commit(
       copy,
@@ -511,7 +548,7 @@ $("receipt").onclick = async () => {
     if (!repo || !built?.sdk || built.tree !== repo.tree)
       throw Error("Commit changes and build the locked project first.");
     const obj = await record(
-      new Map(files),
+      sourceCopy(),
       built,
       repo.head,
       repo.tree,
@@ -531,7 +568,7 @@ function save() {
   if (!key) return true;
   clearTimeout(saveJob);saveJob=undefined;
   if (savedRevision === n) return true;
-  const copy = new Map(files), write=crypto.randomUUID();
+  const copy = sourceCopy(), write=crypto.randomUUID();
   $("saved").textContent = "Saving…";
   // A delayed editor save must not undo a branch switch in another tab.
   return database.then(db=>new Promise<void>((resolve,reject)=>{
@@ -887,6 +924,10 @@ function closeAccountApi() {
   highlightFile();
 }
 async function dependencyPicker() {
+  // A manual lock edit or a cache import in a second tab may have changed
+  // which providers are available since the project was first opened.
+  try { if (!await refreshProviders()) return; }
+  catch (error) { say(messageOf(error)); return; }
   const start = revision;
   const [catalog, policy] = await Promise.all([
     apiCatalog(files),
@@ -914,6 +955,7 @@ async function dependencyPicker() {
       openApi(lookup(name) || { name, methods: [], sources: [] });
     },
     async changed(path: string, name?: string) {
+      noteProviders();
       if (!name) {
         invalidate();
         tree();
@@ -998,8 +1040,10 @@ function openFile(path: string, switchPane = true, generated = false, at = 0) {
   $("filename").title = path || "";
   $("badge").textContent = path ? language(path) : "";
   $("badge").className = "type " + ext(path || "");
-  $("read-only").hidden = !generated;
-  edit.readOnly = generated || !path || !textFile(path);
+  const protectedPath = generated || isProvider(path);
+  $("read-only").hidden = !protectedPath;
+  $("read-only").textContent = generated ? "Generated" : "Pinned dependency";
+  edit.readOnly = protectedPath || !path || !textFile(path);
   edit.value = !path
     ? "Choose a file or create one."
     : textFile(path)
@@ -1019,7 +1063,7 @@ function openFile(path: string, switchPane = true, generated = false, at = 0) {
       })
       .catch((error) => say(messageOf(error)));
   }
-  $("rename").disabled = $("remove").disabled = !path || generated;
+  $("rename").disabled = $("remove").disabled = !path || protectedPath;
   edit.scrollTop = edit.scrollLeft = 0;
   edit.setSelectionRange(at, at);
   openEditor();
@@ -1036,6 +1080,10 @@ const intelligence = attachIntelliSense({
   replace(changes, offset) {
     // The controller validates every span and the editor revision before
     // applying a single local rename. Save through the normal project path.
+    if ([...changes.keys()].some(isProvider)) {
+      say("A pinned dependency is read only. Update it in its provider project.");
+      return;
+    }
     for (const [path, value] of changes) files.set(path, new Uint8Array(value));
     invalidate();
     openFile(active, true, false, offset);
@@ -1227,7 +1275,7 @@ function sourceTree(root: DocumentFragment) {
   }
 }
 function change(action: string) {
-  if ((!active || generatedPath) && action !== "add") return;
+  if ((!active || generatedPath || isProvider(active)) && action !== "add") return;
   try {
     let path;
     if (action === "delete") {
@@ -1245,6 +1293,7 @@ function change(action: string) {
       );
       if (!path || path === active) return;
       safePath(path);
+      if (isProvider(path)) throw Error("Choose a path outside the read-only dependencies.");
       if (files.has(path)) throw Error("A file with that name already exists.");
       files.set(path, action === "add" ? encode("") : files.get(active)!);
       if (action === "rename") files.delete(active);
@@ -1390,7 +1439,7 @@ $("test-run").onclick = async () => {
   if (testJob) return;
   const job = testJob = new AbortController();
   const {signal} = job;
-  const source = new Map(files), release = built;
+  const release = built;
   const manifest = "tests/suite.json";
   let entry = manifest;
   $("test-run").disabled = true;
@@ -1398,6 +1447,8 @@ $("test-run").onclick = async () => {
   testChecks.replaceChildren();
   testStatus("Loading tests…", "running");
   try {
+    if (!await refreshProviders()) return;
+    const source = new Map(files);
     const module = "./test-runner.mjs";
     const runtime: TestRuntime = await import(module);
     signal.throwIfAborted();
@@ -1411,7 +1462,7 @@ $("test-run").onclick = async () => {
       if (typeof suite.entry === "string" && source.has(suite.entry)) entry = suite.entry;
       // Match the worker's source tree before reusing any successful build.
       // Pass only requested outputs. The test compiler builds missing ones.
-      if (release && suite.artifacts?.length && await treeId(source) === release.tree)
+      if (release && suite.artifacts?.length && await treeId(thinProject(source)) === release.tree)
         for (const path of suite.artifacts) {
           const bytes = release.files.get(path);
           if (bytes) artifacts.set(path, bytes);
@@ -1626,7 +1677,14 @@ function needsProviders(build = false) {
   $("frame").querySelector(".message")!.append(fetch);
   return true;
 }
-function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
+async function run(show = true, ready?: ()=>void, checked?: Build, options = {}) {
+  try { if (!await refreshProviders()) return; }
+  catch (error) {
+    status("Needs dependencies");
+    say(messageOf(error));
+    box("Check dependencies", messageOf(error));
+    return;
+  }
   if (show) debugPanel.close();
   stopCheck();
   $("ui-test").hidden = true;
@@ -1753,6 +1811,8 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
       ? await createProject("myapp", "react")
       : await exampleSource(item);
   const gitRepo = state.repo;
+  const resolved: Tree = await openProviders(data);
+  const migrate = !updatedRepo && !pristine && state.files && thinProject(data).size !== data.size;
   // Only a fresh open or an explicit Restore reads the SDK snapshot.
   // Local files and Git history belong to the user, including across SDK upgrades.
   if (turn !== loading) return;
@@ -1765,17 +1825,18 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
 
   workspace = key;
   fileGeneration = state.version;
-  files = data;
+  files = resolved;
+  noteProviders();
   generatedPath = null;
   invalidate();
   select.value = key;
   $("restore").hidden = !item;
   document.title = projectName() + " · PsiDE";
   $("saved").textContent = pristine ? (item ? "Example" : "Starter") : "Local copy";
-  $("saved").title = pristine && item?.source ? item.source.repository + "/commit/" + item.source.commit : "";
+  $("saved").title = pristine && item?.source?.repository && item.source.commit ? item.source.repository + "/commit/" + item.source.commit : "";
   $("log").textContent = "";
   say("Opened  " + projectName() + " · " + files.size + " files");
-  if (pristine && item?.source)
+  if (pristine && item?.source?.repository && item.source.commit)
     say("Source  " + item.source.repository + " · " + item.source.commit + " · verified offline");
   status("Ready");
   const { entry } = projectInfo(files);
@@ -1784,7 +1845,7 @@ async function activate(key: string, sourceFiles?: Tree, reset = false, updatedR
   openFile(active);
   if (!needsProviders()) box("Ready", "Build to run a sandboxed preview.");
   const opened = revision;
-  if (!updatedRepo && reset) await save();
+  if (!updatedRepo && (reset || migrate)) await save();
   else savedRevision = revision;
   await refreshBranch();
   if (turn !== loading || key !== workspace) return;
@@ -1875,7 +1936,7 @@ function downloadBlob(blob: Blob, name: string) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-$("save").onclick = () => download(files, projectName() + "-source");
+$("save").onclick = () => download(sourceCopy(), projectName() + "-source");
 $("export").onclick = () =>
   built && download(built.files, built.account + "-" + built.hash.slice(0, 12));
 document.onkeydown = (e) => {

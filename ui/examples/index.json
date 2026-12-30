@@ -16,7 +16,7 @@
       "tests/web.ts"
     ],
     "source": {
-      "fingerprint": "73a80bad373df0cebc247c7bf1efde2cd7be831cf30e3431f17e06fce00452e4"
+      "fingerprint": "637f64bc0b7836f1d4a823d98a693d66693aed34ce91a95d1dffc61dff69228f"
     }
   },
   {
@@ -38,7 +38,7 @@
       "tests/web.ts"
     ],
     "source": {
-      "fingerprint": "3dce698fc6a2b636519f44b041fb287856910b1d531bb63359c13c05f578b19c"
+      "fingerprint": "e4ad19a0a3af647294a08ed5db1b84e50443bfec33b4d473e1a64133474d6211"
     }
   },
   {
@@ -68,51 +68,10 @@
       "client/tickets_plugin.rs",
       "core/Cargo.toml",
       "dependencies.lock",
-      "deps/accounts/contract.json",
-      "deps/accounts/include/services/system/AccountIndex.hpp",
-      "deps/accounts/include/services/system/Accounts.hpp",
-      "deps/accounts/include/services/system/RAccounts.hpp",
-      "deps/nft/contract.json",
-      "deps/nft/include/services/system/CommonTables.hpp",
-      "deps/nft/include/services/user/Nft.hpp",
-      "deps/nft/include/services/user/nftErrors.hpp",
-      "deps/nft/include/services/user/nftTables.hpp",
-      "deps/tokens/bindings.json",
-      "deps/tokens/contract.json",
-      "deps/tokens/include/psibase/TokenName.hpp",
-      "deps/tokens/include/psibase/TokenNumbers.hpp",
-      "deps/tokens/include/services/user/Tokens.hpp",
-      "deps/tokens/include/services/user/tokenTypes.hpp",
-      "deps/tokens/live.json",
-      "deps/tokens/query.bin",
-      "deps/transact/bindings.json",
-      "deps/transact/contract.json",
-      "deps/transact/include/services/system/Transact.hpp",
       "docs/api-reference.json",
       "docs/api-reference.md",
       "index.html",
-      "inputs/simulator/fixture.json",
-      "inputs/simulator/live.lock",
-      "inputs/simulator/nft.wasm",
-      "inputs/simulator/supervisor.wasm",
-      "inputs/simulator/test-chain.wasm",
-      "inputs/simulator/tokens.wasm",
-      "libraries/client-picture/Cargo.toml",
-      "libraries/client-picture/src/lib.rs",
-      "libraries/nft-client-api/Cargo.toml",
-      "libraries/nft-client-api/src/lib.rs",
-      "libraries/nft-service/Cargo.toml",
-      "libraries/nft-service/LICENSE",
-      "libraries/nft-service/provenance.json",
-      "libraries/nft-service/src/lib.rs",
-      "libraries/tokens-client-api/Cargo.toml",
-      "libraries/tokens-client-api/schema.bin",
-      "libraries/tokens-client-api/src/lib.rs",
-      "libraries/tokens-client-api/src/live_schema.rs",
-      "libraries/tokens-service/Cargo.toml",
-      "libraries/tokens-service/LICENSE",
-      "libraries/tokens-service/provenance.json",
-      "libraries/tokens-service/src/lib.rs",
+      "platform.lock",
       "profile.json",
       "pside.lock",
       "query-service/Cargo.toml",
@@ -163,9 +122,9 @@
       "verify/Cargo.toml"
     ],
     "source": {
-      "fingerprint": "4adb088664e18e46a87d1e649d12dd201d0e4c5cb007c9d7a406e5a87f8dc195",
+      "fingerprint": "be003344d7f3f410ebe07295b0bc417d976188adc84e1d2f9dd738b1203ce716",
       "repository": "https://github.com/gofractally/tickets",
-      "commit": "b4c6afde4e0d3479b2d73ba33e79d38b4b86dbdf"
+      "commit": "b19f3e106716a5783c1394f28e08cdfb767f2519"
     }
   },
   {
@@ -194,7 +153,7 @@
       "tests/web.ts"
     ],
     "source": {
-      "fingerprint": "04204853b381716da32c352e5fc8ac93e37b7fcd36cf47f0cac98e31b8884da8"
+      "fingerprint": "265cb07d5d216c0b4585aba5cf10a1b8e41faae5d66f200edafddf48cbfb7322"
     }
   }
 ]

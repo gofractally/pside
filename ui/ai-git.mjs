@@ -9,6 +9,7 @@ import {
   normalizeRepo,
   ancestors,
 } from "./git.mjs";
+import { thinProject } from "./provider-packages.mjs";
 import { diffText } from "./git-diff.mjs";
 import { sensitiveInput } from "./ai-checkout.mjs";
 import { byteCount, safePath } from "./files.mjs";
@@ -89,7 +90,7 @@ export function agentGit(source, original, readText) {
     branch = repo?.branch || "main",
     baseline,
     touched = false;
-  const seed = new Map(source),
+  const seed = thinProject(source),
     edited = new Set();
   const session = () => ({
     branch: displayName(branch),
@@ -204,7 +205,7 @@ export function agentGit(source, original, readText) {
         ? await snapshot(resolve(a.from))
         : await tracked();
     const right =
-      !status && a.to !== undefined ? await snapshot(resolve(a.to)) : tree;
+      !status && a.to !== undefined ? await snapshot(resolve(a.to)) : thinProject(tree);
     const changes = changeRows(
       left,
       right,
@@ -257,7 +258,7 @@ export function agentGit(source, original, readText) {
         throw Error("Supply a short commit message without credentials.");
       const head = next ? await checkout(next) : new Map();
       const protectedSet = await protectedPaths();
-      const changes = diffPaths(head, tree);
+      const changes = diffPaths(head, thinProject(tree));
       const eligible = changes.filter(
         (p) => edited.has(p) && !protectedSet.has(p) && exposed(p),
       );
@@ -305,7 +306,7 @@ export function agentGit(source, original, readText) {
       if (!next && requested === branch)
         throw Error("Branch already selected.");
       if (next && target !== next.head) {
-        if (diffPaths(await checkout(next), tree).length)
+        if (diffPaths(await checkout(next), thinProject(tree)).length)
           throw Error(
             "Uncommitted edits prevent switching trees. Keep user changes intact.",
           );
@@ -317,6 +318,8 @@ export function agentGit(source, original, readText) {
         )
           throw Error("Choose a supported PsiDE project revision.");
         requireSafeSource(files);
+        if (typeof indexedDB !== "undefined")
+          files = await (await import("./provider-cache.mjs")).openProviders(files);
       }
       if (next)
         next =

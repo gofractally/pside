@@ -1,7 +1,7 @@
 import { projectPlan } from "./app-plan.mjs";
 // Shared driver for the editor, clpsi and agent. Only explicit resolution
 // and target checks consult a catalog. The build consumes snapshot bytes.
-import { packagePins, subtree, folderHandle, verifyPackages } from "./provider-packages.mjs";
+import { packagePins, subtree, folderHandle, verifyPackages, workingProject } from "./provider-packages.mjs";
 import { fingerprint, safePath } from "./files.mjs";
 import {
   accountName,
@@ -518,11 +518,11 @@ export async function checkReleaseDependencies(
 ) {
   const path = "interfaces/imports.json";
   if (!bundle.has(path) && !bundle.has("source/dependencies.lock")) return;
-  const source = new Map(
+  const source = await workingProject(new Map(
     [...bundle]
       .filter(([p]) => p.startsWith("source/"))
       .map(([p, d]) => [p.slice(7), d]),
-  );
+  ));
   const { imports } = await resolveInterfaces(source);
   const { libraryPlan } = await import("./project-libraries.mjs");
   const libraries = Object.fromEntries(await libraryPlan(source));

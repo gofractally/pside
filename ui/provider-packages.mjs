@@ -133,6 +133,44 @@ function mounts(files) {
 export function packageEntries(files) {
   return mounts(files).map(([path,pin]) => [path,pin]);
 }
+// A checkout consists of developer-owned files and immutable pins. A mount
+// only lives in a verified working view. Never walk a provider's own locks,
+// or remove a similarly named file outside the exact declared directory.
+export function thinProject(files) {
+  const roots = new Set(packageEntries(files).map(([path]) => path));
+  const source = new Map();
+  for (const [path,data] of files) {
+    let end = path.lastIndexOf("/");
+    while (end > 0 && !roots.has(path.slice(0,end))) end=path.lastIndexOf("/",end-1);
+    if (end < 1) source.set(path,data);
+  }
+  return source;
+}
+
+// A release must be canonical even if someone supplied matching provider
+// files. This also prevents a supplied archive from populating shared storage.
+export function checkSnapshot(source) {
+  check(thinProject(source).size===source.size,
+    "A source snapshot must reference dependencies by CID. Remove bundled provider files.");
+  return source;
+}
+
+// Only the editor can read its own offline store. The native host passes
+// the verified in-memory tree via its isolated adapter. Neither path fetches.
+export async function workingProject(files) {
+  const roots = packageEntries(files);
+  if (!roots.length) return files;
+  const available = new Set();
+  for (const [path] of roots)
+    if ([...files.keys()].some(key=>key.startsWith(path+"/"))) available.add(path);
+  if (available.size === roots.length || typeof indexedDB === "undefined") {
+    await verifyPackages(files);
+    return files;
+  }
+  const {restoreProviders} = await import("./provider-cache.mjs");
+  return restoreProviders(files);
+}
+
 export async function verifyPackages(files,lock = readPins(files)) {
   const roots = scopes(files,lock);
   const pins = await verifyRoot(files,lock);

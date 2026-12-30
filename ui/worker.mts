@@ -77,13 +77,16 @@ import { treeId } from "./git.mjs";
 import { fingerprint } from "./files.mjs";
 onmessage = async (e: MessageEvent<WorkerRequest>) => {
   if (e.data?.reply != null) return; // Dedicated listener handles embedded SDK reads.
-  const { seq, files } = e.data;
+  const { seq } = e.data;
+  let { files } = e.data;
   if (files || e.data.verify || e.data.buildThreads != null) setBuildThreads(browserThreads(e.data.buildThreads?.toString()));
   try {
     // Embedded SDK reads reply on this worker. Install the handler before
     // loading the Wasm manifest reader and Files verifier.
     const [{ projectPlan }, { checkPinned: checkSDK, toolchain }] =
       await Promise.all([import("./app-plan.mjs"), import("./pinned.mjs")]);
+    const {workingProject, thinProject} = await import("./provider-packages.mjs");
+    if (files) files = await workingProject(files);
     if (e.data.debug) {
       if (e.data.debug.action === "launch") {
         const { debugSession } = await import("./debug-session.mjs");
@@ -144,7 +147,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
             m.services,
             m.account,
             undefined,
-            m.source,
+            await workingProject(m.source),
           );
         } else {
           if (!lab) throw Error("Start the test chain first.");
@@ -176,7 +179,8 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
       return;
     }
     if (!files) throw Error("Build requires a source tree.");
-    const tree = await treeId(files);
+    const snapshot = thinProject(files);
+    const tree = await treeId(snapshot);
     const sdk = files.has("pside.lock") ? await checkSDK(files) : null;
     if (sdk)
       postMessage({ seq, line: "SDK  " + sdk.slice(0, 12) + " · verified" });
@@ -195,7 +199,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     output.files = withSource(files, output.files);
     postMessage({
       seq,
-      line: "Source snapshot · " + files.size + " files · included in release",
+      line: "Source snapshot · " + snapshot.size + " files · included in release",
     });
     const profile = projectPlan(files).manifest.cargo;
     const { fixtureOptions } = await import("./provider-packages.mjs");

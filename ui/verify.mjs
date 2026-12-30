@@ -9,7 +9,7 @@ import { checkSDK, profile } from "./provenance.mjs";
 import { localInput } from "./project.mjs";
 import { extractSchemas, schemaNames } from "./schema.mjs";
 import { generateBindings } from "./interface-bindings.mjs";
-import { verifyPackages, providerData } from "./provider-packages.mjs";
+import { verifyPackages, providerData, thinProject, checkSnapshot, workingProject } from "./provider-packages.mjs";
 import { resolveInterfaces } from "./interface-project.mjs";
 import { pack, accountName } from "./interface-compat.mjs";
 import { groupLibraries, libraryPlan } from "./project-libraries.mjs";
@@ -145,7 +145,7 @@ export function withSource(source, release) {
   const out = copyTree(release, false);
   for (const path of out.keys())
     check(!reserved(path), "The release already contains a source/ snapshot.");
-  for (const [path, bytes] of copyTree(source)) {
+  for (const [path, bytes] of copyTree(thinProject(source))) {
     sourcePath(path);
     out.set(prefix + path, bytes);
   }
@@ -552,7 +552,7 @@ export async function buildWithArtifacts(
   previewCache,
   options = {},
 ) {
-  const source = sourceLayout(copyTree(project));
+  const source = sourceLayout(copyTree(await workingProject(project)));
   const manifest = recipe(source);
   if (options.clean || options.clearCache) {
     if (previewCache) {
@@ -572,7 +572,12 @@ export async function buildWithArtifacts(
       (manifest.rust || manifest.cpp || manifest.cargo))
   ) {
     const { compilerCache } = await import("./compiler-cache.mjs");
-    cache = await compilerCache(options, log);
+    let key = options.sdk;
+    if (manifest.cargo && key) {
+      const { platformCacheKey } = await import("./platform.mjs");
+      key = await platformCacheKey(source, key);
+    }
+    cache = await compilerCache({...options, sdk:key}, log);
   }
   return compile(source, manifest, log, previewCache, cache);
 }
@@ -704,7 +709,8 @@ async function run(source, release, log, compareEmbedded) {
   try {
     const bundle = split(copyTree(release, true, source == null));
     outputs = bundle.release;
-    inputs = source == null ? bundle.source : copyTree(source);
+    checkSnapshot(bundle.source);
+    inputs = source == null ? bundle.source : thinProject(copyTree(source));
     report.source = inputs.size ? await fingerprint(inputs) : null;
     report.release = await fingerprint(outputs);
     if (compareEmbedded && bundle.source.size) {
@@ -733,7 +739,7 @@ async function run(source, release, log, compareEmbedded) {
       );
       report.locked = true;
     }
-    inputs = sourceLayout(inputs);
+    inputs = sourceLayout(await workingProject(source == null ? inputs : copyTree(source)));
     const manifest = recipe(inputs);
     report.account = metadata(inputs, "release/psibase.json").account;
     const trusted = new Map(inputs);

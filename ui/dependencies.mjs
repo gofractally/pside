@@ -10,7 +10,8 @@ import {
 } from "./interface-project.mjs";
 import { vendorLibrary, libraryPlan } from "./project-libraries.mjs";
 import { safePath, fingerprint, ordinaryBytes } from "./files.mjs";
-import { materialize, packageEntries } from "./provider-packages.mjs";
+import { packageEntries } from "./provider-packages.mjs";
+import { openProviders, primeProviders } from "./provider-cache.mjs";
 const valid = (name) =>
   typeof name === "string" &&
   /^[a-z][a-z0-9-]{0,23}(?:\+[1-9]\d{0,2})?$/.test(name) &&
@@ -187,13 +188,13 @@ function providerPanel({ files, network, policy, dialog, run, commit }) {
   const absent = missingExports(files, pins);
   const missing = absent.size;
   const panel = el("details", "dep-providers");
-  const label = missing ? missing + " of " + pins.length + " missing" : pins.length + " in project";
+  const label = missing ? missing + " of " + pins.length + " missing" : pins.length + " cached";
   panel.append(el("summary", "", "Locked provider exports · " + label));
   panel.open = !!missing;
   const body = el("div", "dep-response");
   const status = el("p", "dep-muted", missing
-    ? "Fetch missing packages by Files CID or choose a local cache containing one folder per CID. Existing files are checked and kept."
-    : "All provider folders are present. Check compatibility to verify their contents.");
+    ? "Fetch missing dependencies by Files CID or choose a local folder with one directory per CID. Verified files are shared by your projects in this browser."
+    : "Dependencies are mounted read-only from this browser’s shared offline cache. Git and source downloads keep the pins.");
   status.setAttribute("role", "status");
   body.append(status);
   if (missing) {
@@ -205,12 +206,12 @@ function providerPanel({ files, network, policy, dialog, run, commit }) {
     cache.setAttribute("aria-label", "Provider export cache");
     function fetchFrom(load) {
       return run(async () => {
-        const next = await materialize(new Map(files), async (pin, mount, path) => {
+        const next = await primeProviders(new Map(files), async (pin, mount, path) => {
           requireValid(dialog.open, "Fetch cancelled.");
           status.textContent = "Checking " + (path ?? mount) + " · " + pin.handle;
           return load(pin, mount);
         });
-        commit(next);
+        await commit(next);
       });
     }
     cache.onchange = () => {
@@ -295,6 +296,13 @@ export function showDependencies({
   close.setAttribute("aria-label", "Close dependencies");
   head.append(title, close);
   dialog.append(head);
+  if (files.has("platform.lock")) {
+    const panel = el("details", "dep-providers");
+    dialog.append(panel);
+    import("./platform-browser.mjs").then(({platformPanel}) => {
+      platformPanel(files.get("platform.lock"), panel, () => dialog.open && current(files));
+    }).catch(error => panel.replaceWith(el("p", "dep-error", error.message)));
+  }
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog);
   const snapshot = new Map(files);
@@ -424,7 +432,8 @@ export function showDependencies({
       dialog.removeAttribute("aria-busy");
     }
   }
-  function commit(next, id) {
+  async function commit(next, id) {
+    if (id) next = await openProviders(next);
     if (!dialog.open) return;
     requireValid(
       current(files) &&
@@ -476,7 +485,7 @@ export function showDependencies({
           )
         )
           return;
-        commit(next, account);
+        await commit(next, account);
       }),
     );
     const bar = el("div", "dep-bar");
@@ -523,7 +532,7 @@ export function showDependencies({
           )
         )
           return;
-        commit(res.files, name);
+        await commit(res.files, name);
       });
     }
     bar.append(

@@ -83,6 +83,8 @@ async function compileHost(project,log) {
     const file=path.slice(sources.length+1);
     if (file==="Cargo.toml" || file.startsWith("src/")) host.set("test-chain/"+file,data);
   }
+  // Test services and the in-memory ledger must use the same guest ABI.
+  host.set("platform.lock", project.get("platform.lock"));
   const { driver, graph } = await unitDriver(host, log);
   const plan = unitPlan(host, graph);
   if (plan.length !== 1) throw Error("Expected one Rust test host.");

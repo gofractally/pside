@@ -68,11 +68,7 @@ export async function createLab(
     if (name !== "debug-service.wasm") return bytes(name);
     const debuggerModule=source.get("inputs/debugger/debug-service.wasm");
     if (debuggerModule) return debuggerModule;
-    // A hosted editor builds its own debugger from source. Only that editor
-    // can supply this optional fixture, never a path chosen by the project.
-    const { bytes: hosted } = await import("./sdk/input.mjs");
-    try { return await hosted("debug-service.wasm"); }
-    catch { throw Error("Pin debug-service.wasm in inputs/debugger to debug services here."); }
+    throw Error("Pin inputs/debugger in dependencies.lock to debug services here.");
   };
   const run = await createRuntime(runtime, observer?.service);
   const mods = new Map();

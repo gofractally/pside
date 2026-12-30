@@ -69,8 +69,10 @@ export async function createProject(account, template = "react") {
   const files = new Map(items.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   if (files.size !== items.length) throw Error("Duplicate template path.");
   if (files.has("dependencies.lock")) {
-    const {verifyPackages} = await import("./provider-packages.mjs");
-    await verifyPackages(files);
+    // Starters travel with pins only. The editor mounts cached inputs
+    // on open and offers a fetch for missing directories.
+    const {packageEntries} = await import("./provider-packages.mjs");
+    packageEntries(files);
   }
   return files;
 }
