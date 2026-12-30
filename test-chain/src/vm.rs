@@ -34,6 +34,8 @@ pub struct Chain {
 struct Frame {
     service: u64,
     result: Vec<u8>,
+    // An abort is delivered to the immediate caller, which must also abort.
+    told_of_abort: bool,
     value: Vec<u8>,
     imported: Vec<Bucket>,
     exported: Vec<Bucket>,
@@ -48,6 +50,7 @@ struct Host {
     current: Frame,
     depth: usize,
     in_alloc: bool,
+    abort_bytes: Option<Vec<u8>>,
     sequence_taken: u32,
     traffic: usize,
     execution: Execution,
@@ -161,6 +164,24 @@ impl Runtime {
         self.verifiers.values().any(|name| name.value == id)
     }
 
+    // Root and nested verification use the same closed set of installed
+    // modules. The host resolves the name. Guests see only zero and the
+    // arguments after the hash, and receive no service handles.
+    fn proof_target<'a>(
+        &self,
+        state: &Chain,
+        action: &'a Action,
+    ) -> Result<(u64, &'a [u8]), String> {
+        let (hash, args) = psibase::verify_run_names(action)?;
+        let name = *self.verifiers.get(&hash).ok_or("Unknown proof verifier")?;
+        if action.method != Method::from_name("verifySys")
+            || hash != crate::checker_row(state, name)?.codeHash
+        {
+            return Err("Unrecognized proof verifier".into());
+        }
+        Ok((name.value, args))
+    }
+
     pub fn transact(
         self: &Rc<Self>,
         chain: &mut Chain,
@@ -181,6 +202,7 @@ impl Runtime {
             traffic: 0,
             depth: 0,
             in_alloc: false,
+            abort_bytes: None,
             execution: Default::default(),
             rpc: cfg!(feature = "live")
                 && actions.len() == 1
@@ -195,14 +217,7 @@ impl Runtime {
             // proof memory ceiling. No proof gets service state or side effects.
             let checker = a.service == Account::default();
             let (id, args) = if checker {
-                let (hash, args) = psibase::verify_run_names(a)?;
-                let name = *self.verifiers.get(&hash).ok_or("Unknown proof verifier")?;
-                if a.method != Method::from_name("verifySys")
-                    || hash != crate::checker_row(&s.data().state, name)?.codeHash
-                {
-                    return Err("Unrecognized proof verifier".into());
-                }
-                (name.value, args)
+                self.proof_target(&s.data().state, a)?
             } else {
                 if self.is_verifier(a.service.value) {
                     return Err("Proof verifier requires a call by hash".into());
@@ -211,8 +226,12 @@ impl Runtime {
             };
             if checker {
                 let h = s.data_mut();
-                h.instances.remove(&id);
-                h.handles.remove(&id);
+                // A checker may ask another checker more than once in
+                // this proof. None of those instances crosses proof roots.
+                for verifier in self.verifiers.values() {
+                    h.instances.remove(&verifier.value);
+                    h.handles.remove(&verifier.value);
+                }
                 h.limits = StoreLimitsBuilder::new()
                     .memory_size((psibase::WasmConfigRow::DEFAULT_PROOF_PAGES as usize) << 16)
                     .instances(24)
@@ -309,6 +328,9 @@ fn invoke(
         },
     );
     s.data_mut().depth += 1;
+    // A checker may only call out after entering called, never from its
+    // startup or allocation code.
+    s.data_mut().in_alloc = checker;
     let instance = if let Some(inst) = s.data().instances.get(&id) {
         *inst
     } else {
@@ -345,6 +367,7 @@ fn invoke(
             .map_err(bad)?;
         ptr
     };
+    s.data_mut().in_alloc = false;
     if sender == 0 && id == account!("transact").value && method == 0 && s.data().depth == 1 {
         instance
             .get_typed_func::<(u32, u32), ()>(&s, "processTransaction")?
@@ -353,6 +376,9 @@ fn invoke(
         instance
             .get_typed_func::<(u64, u64, u64, u32, u32), ()>(&s, "called")?
             .call(&mut s, (sender, guest_id, method, ptr, args.len() as u32))?;
+    }
+    if s.data().current.told_of_abort {
+        return Err(bad("a service went on after it was told of an abort"));
     }
     s.data_mut().depth -= 1;
     Ok(std::mem::replace(&mut s.data_mut().current, old))
@@ -417,8 +443,8 @@ fn charge(h: &mut Host, n: u32) -> R<()> {
     Ok(())
 }
 fn buckets(h: &mut Host) -> R<(&mut Handles, &mut Rows)> {
-    if h.in_alloc {
-        return Err(bad("database operation in allocator"));
+    if h.in_alloc || h.vm.is_verifier(h.current.service) {
+        return Err(bad("database operation in allocator or verifier"));
     }
     Ok((
         h.handles
@@ -473,7 +499,9 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
         if n > 4096 {
             return Err(bad("oversized abort"));
         }
-        let reason = String::from_utf8_lossy(&read(&c, p, n)?).into_owned();
+        let bytes = read(&c, p, n)?;
+        let reason = String::from_utf8_lossy(&bytes).into_owned();
+        c.data_mut().abort_bytes = Some(bytes);
         c.data_mut().execution.rejected = Some(reason.clone());
         Err(bad(reason))
     });
@@ -502,17 +530,62 @@ fn linker(engine: &Engine) -> R<Linker<Host>> {
                   d: u32,
                   size: i32|
      -> R<i64> {
-        if c.data().vm.is_verifier(c.data().current.service)
-            || c.data().vm.is_verifier(id)
-            || (sender != c.data().current.service
-                && c.data().current.service != account!("transact").value)
-            || flags != 0
-            || c.data().in_alloc
-        {
-            return Err(bad("invalid nested sender or flags"));
+        let checking = c.data().vm.is_verifier(c.data().current.service);
+        if flags != 0 || c.data().in_alloc || c.data().current.told_of_abort {
+            return Err(bad("invalid nested call"));
         }
         charge(c.data_mut(), n)?;
         let args = read(&c, p, n)?;
+        if checking {
+            let action = Action {
+                sender: Account::new(sender),
+                service: Account::new(id),
+                method: Method::new(method),
+                rawData: args,
+            };
+            let (code, payload) = c
+                .data()
+                .vm
+                .proof_target(&c.data().state, &action)
+                .map_err(bad)?;
+            // Share the bounded store, depth, gas and proof memory limit.
+            // No handles or events cross the verifier boundary.
+            let parent = std::mem::take(&mut c.data_mut().current);
+            let depth = c.data().depth;
+            let outcome = invoke(c.as_context_mut(), 0, code, method, payload);
+            let host = c.data_mut();
+            host.current = parent;
+            host.depth = depth;
+            host.in_alloc = false;
+            let (result, aborted) = match outcome {
+                Ok(frame) => (frame.value, false),
+                Err(error) => {
+                    // Traps and host refusals end the run. Only abortMessage
+                    // supplies bytes for the native call's negative result.
+                    let Some(bytes) = host.abort_bytes.take() else {
+                        return Err(error);
+                    };
+                    host.current.told_of_abort = true;
+                    (bytes, true)
+                }
+            };
+            let answer = deliver(&mut c, &result, d, size, 0)?;
+            c.data_mut().current.result = result;
+            return Ok(if !aborted {
+                answer
+            } else if size > 0 {
+                -answer - 1
+            } else {
+                ((-(answer >> 32) - 1) << 32) | (answer & 0xffff_ffff)
+            });
+        }
+        if id == 0
+            || c.data().vm.is_verifier(id)
+            || (sender != c.data().current.service
+                && c.data().current.service != account!("transact").value)
+        {
+            return Err(bad("invalid nested sender"));
+        }
         let f = invoke(c.as_context_mut(), sender, id, method, &args)?;
         let res = deliver(&mut c, &f.value, d, size, 0)?;
         c.data_mut().current.imported = f.exported;
