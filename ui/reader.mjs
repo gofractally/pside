@@ -1,4 +1,6 @@
-// Temporary Wasm adapter. Every app.toml rule lives in the Rust module.
+// The adapter of Psibase's reader of app.toml (rust/app-reader, built as a
+// module with no imports). Every app.toml rule lives in that module; this
+// file only carries bytes in and reads the answer by the module's layout.
 // Pass the kit's bytes here, without any file, URL, or runtime dependency.
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -74,7 +76,19 @@ export function createReader(bytes) {
       }))
       const carried = list()
       const dependencies = list(() => ({ account: text(), reason: text(), byBuild: tag() }))
-      return { account, name, units, pages, libraries, carried, dependencies, manifest: text() }
+      const manifest = text()
+      // What follows the manifest is there only for an app that has a wasm
+      // for its page or a script of its site.
+      const more = pos < size
+      const modules = more ? list(() => {
+        const name = text(), file = text()
+        if (!tag()) return { name, file, built: null, handle: text(), locations: list() }
+        const source = text(), cpp = tag()
+        return { name, file, built: { source, language: cpp ? 'cpp' : 'rust', sources: cpp ? list() : [],
+          uses: list(), stackSize: number() || null, ownHeaders: option() }, handle: null, locations: [] }
+      }) : []
+      const scripts = more ? list(() => ({ name: text(), file: text() })) : []
+      return { account, name, units, pages, libraries, carried, dependencies, manifest, modules, scripts }
     }
     // Object.fromEntries keeps Cargo keys such as __proto__ as plain own data.
     function cargoValue() {

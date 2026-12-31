@@ -17,7 +17,11 @@ export function readApp(read, files) {
     if (!key || inside('',key)!==key) throw Error('Invalid project path '+key)
     if (/^(?:pside\.json|psibase\.json|build-profiles\.json)$/.test(key)) throw Error('Retired project input '+key+' must be removed.')
   }
-  return read(files.get('app.toml'),files.keys())
+  const app = read(files.get('app.toml'),files.keys())
+  // A part this SDK does not build is refused by its table's name, never left out of the folder.
+  if (app.modules.length) throw Error('[module.'+app.modules[0].name+'] is a wasm for the page, which this SDK does not build yet.')
+  if (app.scripts.length) throw Error('[pages.scripts] names a script besides the entry ('+app.scripts[0].name+'), which this SDK does not bundle yet.')
+  return app
 }
 const rustName = name => name.replaceAll("-", "_")
 // Each prepared file and this manifest are covered by the profile lock.
