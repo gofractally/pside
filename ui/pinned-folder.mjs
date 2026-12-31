@@ -1,6 +1,7 @@
-// The browser's own copy of a folder a lock names by its Files CID: a
-// platform's libraries, a tester. Whoever stores a folder here has held it
-// to its lock first, and whoever reads one holds it to its lock again.
+// A folder a lock names by its Files CID: a platform's libraries, a tester.
+// The browser keeps its own copy; a network's PsiDE can read one from that
+// network's files. Whoever stores a folder here has held it to its lock
+// first, and whoever reads one holds it to its lock again.
 
 // Store bytes, not File references. WebKit's ephemeral databases reject
 // Blob/File writes. A count checks availability without loading the files.
@@ -36,6 +37,86 @@ export function chosenFolder(selection, allowed, most, wrong) {
     files.set(file.name, file);
   }
   return files;
+}
+
+// A network serves its PsiDE at pside.<network>, and only that page has the
+// network's files behind its own origin. The SDK's own page on loopback and
+// a page of any other name are not one.
+export function networkPage(at = globalThis.location) {
+  const labels = String(at?.host ?? "").split(".");
+  return labels.length > 1 && labels[0] === "pside";
+}
+
+const MiB = 1024 * 1024;
+const fileId = id => typeof id === "string" && /^baf(?:yb|kr)ei[a-z2-7]{51}[aeimquy4]$/.test(id);
+
+// One answer of the network's file store, through this page's own origin and
+// nowhere else. `exact`: the answer is `size` bytes, no fewer and no more.
+async function answer(path, size, exact) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 45000 + 2000 * Math.ceil(size / MiB));
+  try {
+    const reply = await fetch(new URL("/proxy/ipfs/ipfs/" + path, globalThis.location.origin), {
+      credentials: "same-origin", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+      signal: stop.signal,
+    });
+    if (!reply.ok) {
+      await reply.body?.cancel();
+      throw Error("HTTP " + reply.status);
+    }
+    const data = new Uint8Array(size);
+    let at = 0;
+    for (const reader = reply.body?.getReader(); reader;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > size) {
+        await reader.cancel();
+        throw Error("more bytes than the folder lists");
+      }
+      data.set(value, at);
+      at += value.length;
+    }
+    if (exact && at !== size) throw Error("fewer bytes than the folder lists");
+    return data.subarray(0, at);
+  } finally { clearTimeout(timer); }
+}
+
+// The folder a lock names, from the files of the network whose PsiDE this
+// page is, asked for by its handle. `limit(name)` is the most bytes a file of
+// that name may have, and 0 for a name that is no file of this kind; `most`
+// is the most files. Nothing read here is trusted: the caller holds the whole
+// folder to its lock, which one wrong name or byte fails. The checks here
+// keep a wrong answer from costing more than the right one would.
+export async function networkFolder(handle, limit, most, missing) {
+  try {
+    const listed = new Map();
+    for (let after = "";;) {
+      const part = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
+        await answer(handle + "?first=200&after=" + encodeURIComponent(after), MiB, false)));
+      if (!(part?.id === handle && Array.isArray(part.entries) && part.entries.length <= 200))
+        throw Error("not this folder");
+      for (const entry of part.entries) {
+        const size = typeof entry?.size === "string" && /^\d{1,15}$/.test(entry.size) ? Number(entry.size) : entry?.size;
+        if (!(entry.kind === "file" && entry.encoding === "" && typeof entry.name === "string" &&
+            !listed.has(entry.name) && fileId(entry.handle) && Number.isSafeInteger(size) && size > 0 &&
+            size <= limit(entry.name) && listed.size < most))
+          throw Error("not a file of this folder: " + String(entry?.name).slice(0, 80));
+        listed.set(entry.name, { id: entry.handle, size });
+      }
+      if (part.hasNextPage !== true) break;
+      if (!(part.entries.length && part.endCursor === part.entries.at(-1).name)) throw Error("not this folder");
+      after = part.endCursor;
+    }
+    const files = new Map(), names = [...listed.keys()];
+    for (let i = 0; i < names.length; i += 4)
+      await Promise.all(names.slice(i, i + 4).map(async name => {
+        const { id, size } = listed.get(name);
+        files.set(name, await answer(id, size, true));
+      }));
+    return files;
+  } catch (cause) {
+    throw Error("This network's files did not give the folder (" + cause.message + "). " + missing, { cause });
+  }
 }
 
 // One row of the Dependencies dialog for such a folder. It is a local

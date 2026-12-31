@@ -67,9 +67,15 @@ export async function platformGraph(project, base, log = () => {}) {
   if (active?.handle !== pin.handle) {
     const promise = (async () => {
       const files = await stored(pin.handle).catch(() => undefined);
-      const tree = files ?? await readHost(pin);
+      const network = !files && pinned.networkPage();
+      const tree = files ?? (network
+        ? await pinned.networkFolder(pin.handle, name => name === "abi.json" || guestCrate(name) ? platformLimit(name) : 0,
+            guestLimit + 1, missing)
+        : await readHost(pin));
       const manifest = await verifyPlatform(pin, tree);
-      return {tree, manifest, source:files ? "browser" : "local host"};
+      // Kept, so that the next build asks the network for nothing.
+      if (network) await stored(pin.handle, tree).catch(() => {});
+      return {tree, manifest, source:files ? "browser" : network ? "network" : "local host"};
     })();
     active = {handle:pin.handle, promise};
     promise.catch(() => { if (active?.promise === promise) active = undefined; });
@@ -85,7 +91,9 @@ export function platformPanel(lock, panel, current) {
   const pin = readPlatformLock(lock);
   const hint = globalThis.location?.hostname === "127.0.0.1"
     ? "Build checks the local SDK cache automatically. You can also choose this platform folder."
-    : "Choose the folder with this Files CID to make the platform available offline.";
+    : pinned.networkPage()
+      ? "Build reads this platform from this network's files and keeps it in this browser. You can also choose the folder."
+      : "Choose the folder with this Files CID to make the platform available offline.";
   pinned.pinnedPanel("platform", pin.handle, panel, current, {
     title: "Psibase platform", hint, folder: "Psibase platform folder", choose: "Choose platform folder",
     present: "Saved in this browser. The build checks the platform against its CID and ABI.",

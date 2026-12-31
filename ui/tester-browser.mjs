@@ -62,23 +62,6 @@ async function readHost(pin) {
   return tree;
 }
 
-// A network serves its PsiDE at pside.<network>. Nothing else is a network's
-// PsiDE: not the SDK's own page on loopback, not a page of another name.
-export function testerNetwork(at = globalThis.location) {
-  const [first, ...rest] = String(at?.host ?? "").split(".");
-  return first === "pside" && rest.length ? at.protocol + "//" + rest.join(".") : undefined;
-}
-
-// The network's file store is asked for the folder by its handle, through
-// this page's own origin. readStore holds every file to its CID.
-async function readNetwork(pin, network) {
-  const { readStore } = await import("./store-read.mjs");
-  try { return (await readStore(network, pin.handle)).files; }
-  catch (cause) {
-    throw Error("The tester could not be read from this network's files (" + cause.message + "). " + missing, {cause});
-  }
-}
-
 // One verified copy per worker. A failed read is never kept.
 let active;
 export function projectTester(project) {
@@ -86,9 +69,9 @@ export function projectTester(project) {
   if (active?.handle !== pin.handle) {
     const promise = (async () => {
       const files = await stored(pin.handle).catch(() => undefined);
-      const network = files ? undefined : testerNetwork();
-      if (!network) return verifyTester(pin, files ?? await readHost(pin));
-      const read = await readNetwork(pin, network);
+      if (files || !pinned.networkPage()) return verifyTester(pin, files ?? await readHost(pin));
+      const read = await pinned.networkFolder(pin.handle, name => testerFile(name) ? testerLimit(name) : 0,
+        testerPackages + 2, missing);
       const tester = await verifyTester(pin, read);
       // Kept, so that the next run asks the network for nothing.
       await stored(pin.handle, read).catch(() => {});
@@ -104,7 +87,7 @@ export function testerPanel(lock, panel, current) {
   const pin = readTesterLock(lock);
   const hint = globalThis.location?.hostname === "127.0.0.1"
     ? "Rust tests check the local SDK cache automatically. You can also choose this tester folder."
-    : testerNetwork()
+    : pinned.networkPage()
       ? "Rust tests read this tester from this network's files and keep it in this browser. You can also choose the folder."
       : "Choose the folder with this Files CID to run this project's Rust tests here.";
   pinned.pinnedPanel("tester", pin.handle, panel, current, {
