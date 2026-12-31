@@ -4,7 +4,8 @@ use give_client_api::{self as api, live as view, ApiHandler};
 use give_core::{Campaign, GiveUi, Receipt, GIVE, PAGE, PSI};
 use psibase::UiEvents;
 use psibase_client_plugin::{
-    self as pcp, envelope, host, kind, live::Live, names::kept, Error, Remote, Result,
+    self as pcp, envelope, host, kind, live::Live, method, names::kept, Error, MethodNumber,
+    Remote, Result,
 };
 use psio::to_pssz;
 use tokens_client_api as wallet;
@@ -268,11 +269,16 @@ fn signed() -> Result<String> {
     Ok(user)
 }
 
-async fn act(method: &str, data: Vec<u8>) -> Result<String> {
+async fn act(method: MethodNumber, data: Vec<u8>) -> Result<String> {
     signed()?;
     let mut tx = host::transaction();
     tx.add(method, data);
-    Ok(tx.submit().await?.id)
+    Ok(tx
+        .submit()
+        .await?
+        .id
+        .map(psio::to_hex_lower)
+        .unwrap_or_default())
 }
 
 struct Give;
@@ -362,10 +368,10 @@ impl ApiHandler for Give {
         }
     }
     async fn create(&self, title: String, story: String, goal: u64) -> Result<String> {
-        act("create", to_pssz(&(title, story, goal))).await
+        act(method!("create"), to_pssz(&(title, story, goal))).await
     }
     async fn close(&self, campaign: u32) -> Result<String> {
-        act("close", to_pssz(&(campaign,))).await
+        act(method!("close"), to_pssz(&(campaign,))).await
     }
     async fn donate(&self, campaign: u32, owner: String, amount: u64) -> Result<String> {
         let user = signed()?;
@@ -387,7 +393,8 @@ impl ApiHandler for Give {
             {
                 return Err(Error::of(kind::DECLINED, "Donation declined"));
             }
-            tx.add("donate", to_pssz(&(campaign, amount))).await?;
+            tx.add(method!("donate"), to_pssz(&(campaign, amount)))
+                .await?;
             Ok(())
         }
         .await;
@@ -395,12 +402,17 @@ impl ApiHandler for Give {
             let _ = tx.drop().await;
             return Err(e);
         }
-        Ok(tx.submit().await?.id)
+        Ok(tx
+            .submit()
+            .await?
+            .id
+            .map(psio::to_hex_lower)
+            .unwrap_or_default())
     }
 }
 
 pcp::export! {
-    contract: 2,
+    contract: 4,
     interfaces:[api::api::Tag], tables:[],
     dispatch: |m: pcp::Incoming| async move {
         api::api_dispatch(&Give,&m.method,&m.body).await

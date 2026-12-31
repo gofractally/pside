@@ -563,7 +563,7 @@ async fn activate(account: String, name: String, listing: Option<Listing>) -> Re
 }
 
 psibase_client_plugin::export! {
-    contract: 2,
+    contract: 4,
     interfaces: [api::Tag],
     tables: [Build],
     dispatch: |m: psibase_client_plugin::Incoming| async move {
