@@ -2,7 +2,7 @@
 // Compile only the declared worker and its transitive local prerequisites.
 // A test reactor uses the caller's scratch source with #[test] exports.
 import { unitDriver } from "./units/network/unit-driver.mjs";
-import { unitPlan, kitFiles, mountUnit } from "./units/network/units.mjs";
+import { unitPlan, mountUnit } from "./units/network/units.mjs";
 import { verifyPackages } from "./provider-packages.mjs";
 import { checkSDK } from "./units/network/provenance.mjs";
 
@@ -69,42 +69,24 @@ async function compileUnit(driver, unit, project, type, log, cfg = []) {
   return driver.compile(name, type);
 }
 
-async function compileHost(project,log) {
-  const mount="inputs/test-chain-kit";
-  const pins=await verifyPackages(project);
-  if (!Object.hasOwn(pins,mount)) throw Error("Rust service tests require a pinned "+mount+" package.");
-  const sources="inputs/test-host";
-  if (!Object.hasOwn(pins,sources)) throw Error("Rust service tests require a pinned "+sources+" package.");
-  const host = new Map([["app.toml", encode('account = "test-host"\n[service]\nsource = "test-chain"\n')]]);
-  // Only the Cargo manifest and Rust sources reach the compiler. The host
-  // runs as Wasm in a disposable worker with the SDK's fixed import adapter.
-  for (const [path,data] of project) {
-    if (!path.startsWith(sources+"/")) continue;
-    const file=path.slice(sources.length+1);
-    if (file==="Cargo.toml" || file.startsWith("src/")) host.set("test-chain/"+file,data);
-  }
-  // Test services and the in-memory ledger must use the same guest ABI.
-  host.set("platform.lock", project.get("platform.lock"));
-  const { driver, graph } = await unitDriver(host, log);
-  const plan = unitPlan(host, graph);
-  if (plan.length !== 1) throw Error("Expected one Rust test host.");
-  const unit=plan[0];
-  unit.kit=mount+"/";
-  for (const path of kitFiles(project,unit.root,unit.kit)) {
-    host.set(path,project.get(path));
-    unit.files.push(path);
-  }
-  return compileUnit(driver, plan[0], host, "cdylib", log, ['feature="live"']);
-}
-
-export async function compileRustTests(project, scratch, crates, outputs, log) {
-  // Build the clean services first. Never point the ledger at a test build
-  // or a stale release left behind by a previous run of the editor.
+// `own` is the name the suite gives this project's package, and `pages`
+// the name it gives the one with the app's folder, where it names one. A
+// test library finds the artifacts under rust-tests/files/ as files, at the
+// path after it.
+export async function compileRustTests(project, scratch, crates, outputs, log, own, pages) {
+  const { projectTester } = await import("./tester-browser.mjs");
+  const tester = await projectTester(project);
+  outputs.set("rust-tests/psitestw.wasm", tester.module);
+  for (const [name, bytes] of tester.packages) outputs.set("rust-tests/files/psibase/packages/" + name, bytes);
+  // Build the clean services first. Never give a chain a test build or a
+  // stale release left behind by a previous run of the editor.
   const { buildWithArtifacts } = await import("./units/network/unit-project.mjs");
   const { files } = await buildWithArtifacts(project, log);
   for (const [path, bytes] of files)
     if (/^server\/[^/]+\.wasm$/.test(path)) outputs.set(path, bytes);
-  outputs.set("rust-tests/chain.wasm", await compileHost(project,log));
+  const { testPackage } = await import("./test-package.mjs");
+  for (const [name, bytes] of await testPackage(own, files, {pages}))
+    outputs.set("rust-tests/files/project/packages/" + name, bytes);
   const { driver, graph } = await unitDriver(project, log);
   for (const [path, bytes] of files) driver.fs.writeFile(driver.root + "/" + safePath(path), bytes);
   const plan = unitPlan(project, graph);

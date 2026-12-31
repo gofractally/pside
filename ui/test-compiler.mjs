@@ -164,19 +164,35 @@ function reactor(project, app, { library, output }, chain) {
       },
     );
     if (chain && unit.role === "service") {
-      // The guest still executes the original Chain -> Result function.
-      // Only the package loader and per-case entry point change.
+      // The case's chain is made as #[psibase::test_case] makes it: the test
+      // chain, with TestDefault and the named packages installed. Only the
+      // entry point differs: an export a page can call, one case at a time.
+      // As there, a case takes the chain or nothing and returns what it likes.
+      // A case names the suite's packages, or names the project's package
+      // with its pages in place of the project's own (the last).
+      const lists = [chain.packages, ...(chain.pages ? [[...chain.packages.slice(0, -1), chain.pages]] : [])]
+        .map(list => JSON.stringify(list));
       next = next.replace(
-        /^([ \t]*)#\[psibase::test_case\(packages\(([^)]*)\)\)\]\s*fn\s+(\w+)\s*\(\s*\w+\s*:\s*psibase::Chain\s*,?\s*\)\s*->\s*Result<\s*\(\)\s*,\s*psibase::Error\s*>\s*\{/gm,
-        (whole, indent, args, name) => {
-          if (JSON.stringify(JSON.parse("[" + args + "]")) !== JSON.stringify(chain.packages))
+        /^([ \t]*)#\[psibase::test_case\(packages\(([^)]*)\)\)\]\s*fn\s+(\w+)\s*\(\s*((?:mut\s+)?\w+\s*:\s*(?:psibase::)?Chain\s*,?\s*)?\)\s*(->[^{;]+)?\{/gm,
+        (whole, indent, args, name, input, output) => {
+          const asked = JSON.parse("[" + args + "]");
+          if (!lists.includes(JSON.stringify(asked)))
             throw Error("Unexpected test packages in " + path + " · " + name);
+          const names = ["TestDefault", ...asked].map(n => JSON.stringify(n) + ".to_string()").join(", ");
           tests.push([file, name]);
           const symbol = JSON.stringify("pside_test:" + file + ":" + name);
-          return indent + '#[export_name=' + symbol + '] pub extern "C" fn __pside_' + name +
-            '() { let chain = psibase::Chain::new();' +
-            ' chain.start_block_at(psibase::BlockTime::from_ticks(' + chain.startBlock + '));' +
-            ' ' + name + '(chain).unwrap(); }\n' + whole.slice(whole.indexOf("fn "));
+          const failed = 'panic!("test {} failed with {:?}", ' + JSON.stringify(name) + ', e)';
+          const made = input
+            ? ' fn create_chain() -> Result<psibase::Chain, psibase::Error> {' +
+              ' let chain = psibase::Chain::test_chain();' +
+              ' chain.install(&psibase::Chain::test_registry(), &[' + names + '])?;' +
+              ' Ok(chain) }' +
+              ' let chain = match create_chain() { Ok(chain) => chain, Err(e) => ' + failed + ' };'
+            : '';
+          const call = name + (input ? '(chain)' : '()');
+          return indent + '#[export_name=' + symbol + '] pub extern "C" fn __pside_' + name + '() {' + made +
+            (output ? ' if let Err(e) = ' + call + ' { ' + failed + '; }' : ' ' + call + ';') + ' }\n' +
+            whole.slice(whole.indexOf("fn "));
         },
       );
     }
@@ -192,6 +208,12 @@ function reactor(project, app, { library, output }, chain) {
     unit.output = output;
   }
   return encode(JSON.stringify(tests));
+}
+// The Rust sources a crate's test library is compiled from, as text.
+export function reactorSource(project, library, chain) {
+  const scratch = new Map(project);
+  reactor(scratch, projectPlan(scratch).manifest, { library, output: "rust-tests/" + library + ".wasm" }, chain);
+  return new Map([...scratch.keys()].filter(path => path.endsWith(".rs")).map(path => [path, get(scratch, path)]));
 }
 async function compileArtifact(files, output, log, testLibrary, app = projectPlan(files).manifest) {
   const project = new Map(files);
@@ -221,34 +243,34 @@ export async function compileTests(project, options = {}, log = () => {}) {
   const outputs = new Map();
   let scratch, workerPlan, rustTests;
   if (spec.rustTests) {
-    const { crates, packages, startBlock } = spec.rustTests;
-    if (spec.worker || artifacts.length || !Array.isArray(crates) || !crates.length ||
+    const { crates, packages, pages, startBlock = 0 } = spec.rustTests;
+    const named = n => typeof n === "string" && /^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(n);
+    if (!Array.isArray(crates) || !crates.length ||
         new Set(crates).size !== crates.length || !Array.isArray(packages) ||
-        !packages.length || packages.some(n => typeof n !== "string" || !/^[A-Za-z][A-Za-z0-9-]*$/.test(n)) ||
-        !Number.isSafeInteger(startBlock) || startBlock < 0 || startBlock > 0xffffffff)
+        !packages.length || new Set(packages).size !== packages.length ||
+        !packages.every(named) || pages !== undefined && (!named(pages) || packages.includes(pages)))
       throw Error("Invalid rustTests suite configuration.");
+    // A test's chain keeps the time its boot gives it; a case moves it on.
+    if (startBlock !== 0) throw Error("rustTests.startBlock is no longer set: a case starts its own blocks.");
     const scratch = new Map(files);
     const { manifest: app, deployment } = projectPlan(scratch);
-    const code = Object.entries(deployment.code ?? {});
-    const service = code.find(([, suffix]) => suffix === "")?.[0];
-    const query = code.find(([, suffix]) => suffix === "+1")?.[0];
-    const account = deployment.account;
-    const fixture = JSON.parse(get(files, "inputs/test-host/fixture.json"));
-    if (!service || fixture.format !== 1 || !Array.isArray(fixture.packages) ||
-        JSON.stringify(fixture.packages) !== JSON.stringify(packages.slice(0,-1)) ||
-        packages.at(-1).toLowerCase() !== account ||
-        fixture.packages.some(p => p.toLowerCase() === account))
-      throw Error("Expected the pinned test host’s packages followed by this project’s own service.");
-    rustTests = { crates, account, service, query };
+    const own = packages.at(-1);
+    if (own.toLowerCase() !== deployment.account)
+      throw Error("Expected the tester’s packages followed by this project’s own service.");
+    // What a test library finds as files: the tester's packages, this
+    // project's own package, and the code a chain has compressed before.
+    rustTests = { crates, env: {
+      PSIBASE_DATADIR: "/psibase",
+      CARGO_PSIBASE_PACKAGE_PATH: "/project/packages",
+      CARGO_PSIBASE_CODE_STORE: "/code-store",
+    } };
     for (const library of crates) {
       const output = "rust-tests/" + library + ".wasm";
       outputs.set(output + ".json", reactor(scratch, app, { library, output }, spec.rustTests));
     }
     if (!options.discover) {
       const { compileRustTests } = await import("./test-worker.mjs");
-      await compileRustTests(files, scratch, crates, outputs, log);
-      const { testerGlue } = await import("./test-chain.mjs");
-      rustTests.glue = testerGlue;
+      await compileRustTests(files, scratch, crates, outputs, log, own, pages);
     }
   }
   if (spec.worker) {

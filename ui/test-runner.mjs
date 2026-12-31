@@ -54,7 +54,7 @@ function compile(files, options, signal, log) {
 
 // This function is serialized into a disposable frame. The host never
 // imports the test entry or gives it the workspace bridge, cookies or Home.
-async function boot(createMeter, key, source, artifacts, filter, discover, rust) {
+async function boot(createMeter, key, source, filter, discover) {
   const reply = parent.postMessage.bind(parent);
   const fail = (error) =>
     reply({ key, error: String(error?.message || error).slice(0, 1600) }, "*");
@@ -63,12 +63,16 @@ async function boot(createMeter, key, source, artifacts, filter, discover, rust)
     fail(event.message || "Test frame error"),
   );
   try {
-    globalThis.__psideArtifacts = Object.fromEntries(
-      artifacts.map(([p, v]) => [
-        p,
-        Uint8Array.fromBase64 ? Uint8Array.fromBase64(v) : Uint8Array.from(atob(v), x => x.charCodeAt(0)),
-      ]),
-    );
+    // The artifacts come by message once this frame runs: an engine may
+    // refuse a script whose address holds megabytes.
+    globalThis.__psideArtifacts = Object.fromEntries(await new Promise((resolve) => {
+      addEventListener("message", function take(event) {
+        if (event.source !== parent || event.data?.key !== key || !event.data.artifacts) return;
+        removeEventListener("message", take);
+        resolve(event.data.artifacts);
+      });
+      reply({ key, ready: true }, "*");
+    }));
     globalThis.__psideFilter = filter || undefined;
     globalThis.__psideDiscover = discover;
     const meter = createMeter();
@@ -76,70 +80,122 @@ async function boot(createMeter, key, source, artifacts, filter, discover, rust)
       action: meter.action, query: meter.query, files: meter.files,
       snapshot: meter.snapshot,
     });
-    // Nothing from the project runs in the editor. Each reactor gets new
-    // Wasm memory, a fresh chain and the same clean service bytes.
-    const extra = [];
-    let passed = 0, failed = 0;
-    if (rust) {
-      const file = path => {
-        const bytes = globalThis.__psideArtifacts[path];
-        if (!bytes) throw Error("Missing test artifact " + path);
-        return bytes;
-      };
-      const guest = discover ? null : await import(rust.glue);
-      const options = !discover && {
-        host: await WebAssembly.compile(file("rust-tests/chain.wasm")),
-        service: file(rust.service),
-        query: rust.query && file(rust.query),
-        account: rust.account,
-      };
-      for (const crate of rust.crates) {
-        const path = "rust-tests/" + crate + ".wasm";
-        const roster = JSON.parse(new TextDecoder().decode(file(path + ".json")));
-        const name = "Rust · " + crate;
-        const checks = [];
-        let module;
-        const start = performance.now();
-        for (const [src, test] of roster) {
-          const label = src + " › " + test;
-          if (filter && !filter.some(([s,c]) => s === name && c === label)) continue;
-          const check = { name: label };
-          checks.push(check);
-          if (discover) continue;
-          const begin = performance.now();
-          try {
-            module ??= await WebAssembly.compile(file(path));
-            const instance = guest.instantiateReactor(module, options);
-            instance.runTest("pside_test:" + src + ":" + test);
-            passed++;
-          } catch (e) {
-            check.error = String(e).slice(0, 1600);
-            failed++;
-          }
-          check.ms = performance.now() - begin;
-        }
-        if (checks.length) extra.push({ name, checks, ms: performance.now() - start });
-      }
-    }
     await import(source);
     const report = globalThis.__psideTests;
     if (!report || !Array.isArray(report.suites))
       throw Error("The test entry must finish with a __psideTests report.");
-    const combined = {
-      ...report,
-      suites: [...report.suites, ...extra],
-      passed: report.passed + passed,
-      failed: report.failed + failed,
-      status: failed ? "failed" : report.status,
-      ms: report.ms + extra.reduce((n,s) => n + s.ms, 0),
-      performance: meter.snapshot(),
-    };
-    reply({ key, report: combined }, "*");
+    reply({ key, report: { ...report, performance: meter.snapshot() } }, "*");
   } catch (e) {
     fail(e);
   }
 }
-export function executeBundle(bundle, { filter, discover = false, signal }) {
+// A project's Rust tests, as suites beside its browser suites. Each case
+// gets a chain of its own, forked from the one its crate's library booted.
+// What a library finds as files: each artifact under rust-tests/files/, at
+// the path that follows, and `stored`, the code store an earlier run left as
+// pairs of a path and its bytes. `store` is called with the files this run leaves.
+async function rustSuites(bundle, { filter, discover, signal, stored, store }) {
+  const file = (path) => {
+    const bytes = bundle.outputs.get(path);
+    if (!bytes) throw Error("Missing test artifact " + path);
+    return bytes;
+  };
+  const wanted = bundle.rustTests.crates.map((crate) => {
+    const path = "rust-tests/" + crate + ".wasm";
+    const name = "Rust · " + crate;
+    const tests = JSON.parse(decode(file(path + ".json")))
+      .filter(([src, test]) => !filter || filter.some(([s, c]) => s === name && c === src + " › " + test));
+    return { name, path, tests };
+  }).filter((crate) => crate.tests.length);
+  let ran = wanted.map((crate) => crate.tests.map(() => ({})));
+  if (!discover && wanted.length) {
+    const answer = await new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const worker = new Worker(new URL("./test-rust-worker.mjs", import.meta.url), { type: "module" });
+      let clock;
+      const end = (error, result) => {
+        worker.terminate();
+        clearTimeout(clock);
+        clearTimeout(whole);
+        signal.removeEventListener("abort", cancel);
+        if (error) reject(error);
+        else resolve(result);
+      };
+      const cancel = () => end(signal.reason);
+      // What ran is kept. The test that was running is the one that took too
+      // long, and the tests after it did not run.
+      const late = (why) => {
+        let first = true;
+        for (const result of ran.flat()) {
+          if ("ms" in result) continue;
+          result.error = first ? why : "Not run: an earlier test took too long.";
+          result.ms = 0;
+          first = false;
+        }
+        end(null, { ran });
+      };
+      // A test has five minutes: a crate's first chain test boots a chain,
+      // and so does the test after a failed one. The run has fifty.
+      const wait = () => {
+        clearTimeout(clock);
+        clock = setTimeout(() => late("The test exceeded 300 seconds."), 300_000);
+      };
+      const whole = setTimeout(() => late("The Rust tests exceeded 3000 seconds."), 3_000_000);
+      signal.addEventListener("abort", cancel, { once: true });
+      worker.onerror = (event) => end(Error(event.message || "The Rust test worker stopped."));
+      worker.onmessage = ({ data }) => {
+        if (data.error) return end(Error(data.error));
+        if (!data.done) return end(null, data);
+        ran[data.done[0]][data.done[1]] = data.result;
+        wait();
+      };
+      const prefix = "rust-tests/files";
+      worker.postMessage({
+        tester: file("rust-tests/psitestw.wasm"), env: bundle.rustTests.env,
+        files: [
+          ...[...bundle.outputs].filter(([path]) => path.startsWith(prefix + "/"))
+            .map(([path, bytes]) => [path.slice(prefix.length), bytes]),
+          ...stored,
+        ],
+        crates: wanted.map(({ path, tests }) => ({
+          module: file(path), tests: tests.map(([src, test]) => "pside_test:" + src + ":" + test),
+        })),
+      });
+      wait();
+    });
+    ran = answer.ran;
+    if (answer.store) store?.(answer.store);
+  }
+  let passed = 0, failed = 0;
+  const suites = wanted.map(({ name, tests }, i) => {
+    const checks = tests.map(([src, test], j) => {
+      const check = { name: src + " › " + test };
+      if (discover) return check;
+      if (ran[i][j].error) (check.error = ran[i][j].error), failed++;
+      else passed++;
+      check.ms = ran[i][j].ms;
+      return check;
+    });
+    return { name, checks, ms: checks.reduce((n, c) => n + (c.ms || 0), 0) };
+  });
+  return { suites, passed, failed };
+}
+export async function executeBundle(bundle, { filter, discover = false, signal, stored = [], store }) {
+  const rust = bundle.rustTests && await rustSuites(bundle, { filter, discover, signal, stored, store });
+  const report = await frameTests(bundle, { filter, discover, signal });
+  if (!rust) return report;
+  return {
+    ...report,
+    suites: [...report.suites, ...rust.suites],
+    passed: report.passed + rust.passed,
+    failed: report.failed + rust.failed,
+    status: rust.failed ? "failed" : report.status,
+    ms: report.ms + rust.suites.reduce((n, s) => n + s.ms, 0),
+  };
+}
+// Nothing from the project runs in the editor: its browser tests get a
+// frame of their own, without the tester and the files of its chains.
+function frameTests(bundle, { filter, discover, signal }) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const frame = document.createElement("iframe"),
@@ -166,6 +222,12 @@ export function executeBundle(bundle, { filter, discover = false, signal }) {
         e.origin !== "null"
       )
         return;
+      if (e.data.ready)
+        return frame.contentWindow.postMessage({
+          key,
+          artifacts: [...bundle.outputs].filter(([path]) =>
+            path !== "rust-tests/psitestw.wasm" && !path.startsWith("rust-tests/files/")),
+        }, "*");
       done(e.data.error ? Error(e.data.error) : null, e.data.report);
     };
     const cancel = () => done(signal.reason);
@@ -173,20 +235,15 @@ export function executeBundle(bundle, { filter, discover = false, signal }) {
     // runs them, and the runner sees its report and no single test.
     const clock = setTimeout(
       () => done(Error("Browser tests exceeded 600 seconds.")),
-      600000,
+      600_000,
     );
     signal.addEventListener("abort", cancel, { once: true });
     window.addEventListener("message", receive);
     const args = [
       key,
       "data:text/javascript;base64," + base64(bundle.code),
-      [...bundle.outputs].map(([p, v]) => [p, base64(v)]),
       filter,
       discover,
-      bundle.rustTests && {
-        ...bundle.rustTests,
-        glue: bundle.rustTests.glue && data(bundle.rustTests.glue),
-      },
     ];
     const js = data(
       "(" + boot.toString() + ")(" + createMeter.toString() + ",..." + JSON.stringify(args) + ");",
@@ -291,7 +348,7 @@ export function summarize(result) {
   return result;
 }
 export function testSession() {
-  let cache;
+  let cache, stored = [];
   return async function run(
     files,
     { signal, log, filter, discover = false, artifacts, includeChain = true },
@@ -340,6 +397,8 @@ export function testSession() {
         filter: web,
         discover,
         signal,
+        stored,
+        store(files) { stored = files; },
       });
       Object.assign(result, normalize(report, web, discover));
       browser = report.performance;

@@ -303,6 +303,13 @@ export function showDependencies({
       platformPanel(files.get("platform.lock"), panel, () => dialog.open && current(files));
     }).catch(error => panel.replaceWith(el("p", "dep-error", error.message)));
   }
+  if (files.has("tester.lock")) {
+    const panel = el("details", "dep-providers");
+    dialog.append(panel);
+    import("./tester-browser.mjs").then(({testerPanel}) => {
+      testerPanel(files.get("tester.lock"), panel, () => dialog.open && current(files));
+    }).catch(error => panel.replaceWith(el("p", "dep-error", error.message)));
+  }
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog);
   const snapshot = new Map(files);
