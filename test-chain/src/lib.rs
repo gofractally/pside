@@ -202,7 +202,7 @@ fn transaction(
     tx: &Transaction,
     proofs: &[Vec<u8>],
     head: &psibase::BlockInfo,
-) -> R<([u8; 32], Vec<Action>, usize)> {
+) -> R<(psibase::Checksum256, Vec<Action>, usize)> {
     if tx.claims.len() != proofs.len() {
         return Err("Missing proof".into());
     }

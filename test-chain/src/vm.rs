@@ -154,7 +154,7 @@ impl Runtime {
     }
 
     #[cfg(feature = "live")]
-    pub fn verifier_hash(&self, account: Account) -> Option<[u8; 32]> {
+    pub fn verifier_hash(&self, account: Account) -> Option<psibase::Checksum256> {
         self.verifiers
             .iter()
             .find_map(|(hash, name)| (*name == account).then_some(*hash))

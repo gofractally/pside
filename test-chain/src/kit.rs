@@ -28,7 +28,7 @@ fn assets_schema() -> [(&'static str, &'static [u8]); 5] {
     schemas!("tickets", "tokens", "nft", "terms", "accounts")
 }
 
-pub type Verifiers = BTreeMap<[u8; 32], AccountNumber>;
+pub type Verifiers = BTreeMap<psibase::Checksum256, AccountNumber>;
 
 pub fn load(engine: &Engine) -> Result<(Modules, Verifiers), String> {
     let mut modules = Modules::new();
