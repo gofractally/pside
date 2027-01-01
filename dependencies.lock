@@ -85,10 +85,10 @@
     },
     "libraries/tickets-core": {
       "publisher": "tickets",
-      "handle": "bafybeiaphrioy6bvmjp3gctwxtonbncd3n7ivjvs6ige7cta67iz7tft74",
-      "revision": "ebb5bcbdd444a6a89cde0bd347ce0282612329f3",
+      "handle": "bafybeieimdyat452lpldydotuvd6mbuum35532e4ipoui63dgid7ajsjr4",
+      "revision": "757dd576b155fa08c719fcf39f9c243603800fd8",
       "locations": [
-        "https://github.com/gofractally/tickets/tree/ebb5bcbdd444a6a89cde0bd347ce0282612329f3/libraries/tickets-core"
+        "https://github.com/gofractally/tickets/tree/757dd576b155fa08c719fcf39f9c243603800fd8/libraries/tickets-core"
       ]
     },
     "libraries/xfiles-client-api": {
