@@ -412,7 +412,7 @@ impl ApiHandler for Give {
 }
 
 pcp::export! {
-    contract: 4,
+    contract: 6,
     interfaces:[api::api::Tag], tables:[],
     dispatch: |m: pcp::Incoming| async move {
         api::api_dispatch(&Give,&m.method,&m.body).await

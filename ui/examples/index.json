@@ -122,9 +122,9 @@
       "verify/Cargo.toml"
     ],
     "source": {
-      "fingerprint": "429f886083cff8fe8b21a22bebad5b5df54839effd3815ed1ae2120cbd891dd0",
+      "fingerprint": "e5feae3be6d01ac19b68f0b7f1bb609d4a59bf3b291708ae720248c159cc70ac",
       "repository": "https://github.com/gofractally/tickets",
-      "commit": "2b81a81e6fd0c21325e8b0d4e2922ce2c9fe6564"
+      "commit": "7d3ca0512d1551defd2d68021ee32f881c54a863"
     }
   },
   {

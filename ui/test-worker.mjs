@@ -61,9 +61,9 @@ function testUnit(project, unit, graph) {
   files.set(path, encode(header.test(src) ? src.replace(header, () => block) : src + "\n" + block));
   return unitPlan(files, graph).find(u => u.name === unit.name);
 }
-async function compileUnit(driver, unit, project, type, log, cfg = []) {
+async function compileUnit(driver, unit, project, type, log, cfg = [], release) {
   const { name, root, entry, externs } = unit;
-  await mountUnit(driver,unit,project);
+  await mountUnit(driver,unit,project,release);
   driver.units.set(name, {root, entry, externs, pkgVersion:unit.pkgVersion, types:[type], package:{description:name}, cfg:[...unit.cfg, ...cfg]});
   log("Rust tests  " + name + " · " + type);
   return driver.compile(name, type);
@@ -101,9 +101,9 @@ export async function compileRustTests(project, scratch, crates, outputs, log, o
   // Compile dependencies without cfg(test), even if they have tests of
   // their own. Only their explicitly selected reactor receives test exports.
   for (const unit of plan)
-    if (required.has(unit.name)) await compileUnit(driver, unit, project, "rlib", log);
+    if (required.has(unit.name)) await compileUnit(driver, unit, project, "rlib", log, [], files);
   for (const unit of targets) {
-    const bytes = await compileUnit(driver, unit, scratch, "cdylib", log, ["test", "pside_test"]);
+    const bytes = await compileUnit(driver, unit, scratch, "cdylib", log, ["test", "pside_test"], files);
     const path = "rust-tests/" + unit.name + ".wasm";
     const exported = new Set(WebAssembly.Module.exports(await WebAssembly.compile(bytes)).map(e => e.name));
     for (const [file, name] of JSON.parse(new TextDecoder().decode(outputs.get(path + ".json"))))
